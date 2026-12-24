@@ -1,0 +1,812 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createId, DEFAULT_DOMAINS, todayChronicleTitle } from '../db/schema';
+import { buildSeedVault } from '../db/seedVault';
+import {
+  deleteAttachmentsForNote,
+  deleteRecord,
+  getAttachmentsForNote,
+  getRevisionsForNote,
+  loadVaultData,
+  putRecord,
+  replaceEntireVault,
+} from '../db/vaultDB';
+import { buildVaultIndex } from '../engine/cognitive';
+import { buildAttachmentRecord, ingestFiles, MAX_ATTACHMENT_BYTES } from '../engine/documentImporter';
+import { extractInlineTags, removeInlineTag, replaceInlineTag, sanitizeTag } from '../engine/wikilinkParser';
+
+const VaultContext = createContext(null);
+
+export function VaultProvider({ children }) {
+  const [ready, setReady] = useState(false);
+  const [notes, setNotes] = useState([]);
+  const [edges, setEdges] = useState([]);
+  const [domains, setDomains] = useState(DEFAULT_DOMAINS);
+  const [maps, setMaps] = useState([]);
+  const [council, setCouncil] = useState([]);
+  const [attachmentMeta, setAttachmentMeta] = useState([]);
+  const [trash, setTrash] = useState([]);
+
+  // Navigation & UI state
+  const [activeView, setActiveView] = useState('throne'); // throne | codex | council | wartable | archive
+  const [activeNoteId, setActiveNoteIdState] = useState(null);
+  const [navHistory, setNavHistory] = useState({ stack: [], idx: -1 });
+  const [domainFilter, setDomainFilter] = useState(null); // null = all chambers
+  const [tagFilter, setTagFilter] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('vault'); // vault | tags | domains | trash | ai
+  const [zenMode, setZenMode] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [activeCouncilId, setActiveCouncilId] = useState(null);
+  const [activeMapId, setActiveMapId] = useState(null);
+
+  const openSettings = useCallback((tab = 'vault') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  const setActiveNoteId = useCallback((id) => {
+    setActiveNoteIdState(id);
+    if (!id) return;
+    setNavHistory((prev) => {
+      if (prev.stack[prev.idx] === id) return prev;
+      const sliced = prev.stack.slice(0, prev.idx + 1);
+      const nextStack = [...sliced, id].slice(-40);
+      return { stack: nextStack, idx: nextStack.length - 1 };
+    });
+  }, []);
+
+  const canGoBack = navHistory.idx > 0;
+  const canGoForward = navHistory.idx >= 0 && navHistory.idx < navHistory.stack.length - 1;
+
+  const goBackNote = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.idx <= 0) return prev;
+      const nextIdx = prev.idx - 1;
+      setActiveNoteIdState(prev.stack[nextIdx]);
+      setActiveView('codex');
+      return { ...prev, idx: nextIdx };
+    });
+  }, []);
+
+  const goForwardNote = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.idx < 0 || prev.idx >= prev.stack.length - 1) return prev;
+      const nextIdx = prev.idx + 1;
+      setActiveNoteIdState(prev.stack[nextIdx]);
+      setActiveView('codex');
+      return { ...prev, idx: nextIdx };
+    });
+  }, []);
+
+  const toastTimer = useRef(null);
+  const revisionTimer = useRef(null);
+  const notesRef = useRef([]);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
+
+  const showToast = useCallback((message, tone = 'default') => {
+    setToast({ message, tone, id: Date.now() });
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const resolveDomainId = useCallback((requestedId, domainList) => {
+    const list = domainList || domains;
+    if (requestedId && list.some((d) => d.id === requestedId)) return requestedId;
+    return list[0]?.id || 'strategy';
+  }, [domains]);
+
+  // Load vault from IndexedDB (seed once if empty; auto-heal orphaned domainIds)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await loadVaultData();
+        if (!data.notes.length && !data.domains.length) {
+          const seed = buildSeedVault();
+          await replaceEntireVault(seed);
+          if (cancelled) return;
+          notesRef.current = seed.notes;
+          setDomains(seed.domains);
+          setNotes(seed.notes);
+          setEdges(seed.edges);
+          setMaps(seed.maps);
+          setCouncil(seed.council);
+          setAttachmentMeta([]);
+          setTrash([]);
+          const firstId = seed.notes[0]?.id || null;
+          setActiveNoteIdState(firstId);
+          setNavHistory(firstId ? { stack: [firstId], idx: 0 } : { stack: [], idx: -1 });
+          setActiveMapId(seed.maps[0]?.id || null);
+          setActiveCouncilId(seed.council[0]?.id || null);
+        } else {
+          if (cancelled) return;
+          const loadedDomains = data.domains.length ? data.domains : DEFAULT_DOMAINS;
+          const validDomainIds = new Set(loadedDomains.map((d) => d.id));
+          const fallbackDomainId = loadedDomains[0]?.id;
+          const healedNotes = [];
+          const repairedNotes = data.notes.map((n) => {
+            if (validDomainIds.has(n.domainId)) return n;
+            const fixed = { ...n, domainId: fallbackDomainId };
+            healedNotes.push(fixed);
+            return fixed;
+          });
+          if (healedNotes.length) {
+            for (const hn of healedNotes) {
+              await putRecord('notes', hn);
+            }
+          }
+          notesRef.current = repairedNotes;
+          setDomains(loadedDomains);
+          setNotes(repairedNotes);
+          setEdges(data.edges);
+          setMaps(data.maps);
+          setCouncil(data.council);
+          setAttachmentMeta(data.attachmentMeta || []);
+          setTrash(data.trash || []);
+          const firstId = repairedNotes[0]?.id || null;
+          setActiveNoteIdState(firstId);
+          setNavHistory(firstId ? { stack: [firstId], idx: 0 } : { stack: [], idx: -1 });
+          setActiveMapId(data.maps[0]?.id || null);
+          setActiveCouncilId(data.council[0]?.id || null);
+        }
+      } catch (err) {
+        console.error('Vault load error:', err);
+        const seed = buildSeedVault();
+        if (!cancelled) {
+          setDomains(seed.domains);
+          setNotes(seed.notes);
+          setEdges(seed.edges);
+          setMaps(seed.maps);
+          setCouncil(seed.council);
+          const firstId = seed.notes[0]?.id || null;
+          setActiveNoteIdState(firstId);
+          setNavHistory(firstId ? { stack: [firstId], idx: 0 } : { stack: [], idx: -1 });
+          setActiveMapId(seed.maps[0]?.id || null);
+          setActiveCouncilId(seed.council[0]?.id || null);
+        }
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K, Cmd/Ctrl+Shift+N, Cmd/Ctrl+Shift+F, Alt+Left/Right)
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setCaptureOpen(true);
+      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setZenMode((v) => !v);
+      } else if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBackNote();
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        goForwardNote();
+      } else if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setCaptureOpen(false);
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [goBackNote, goForwardNote]);
+
+  // Memoized cognitive & graph index
+  const vaultIndex = useMemo(() => buildVaultIndex(notes, edges), [notes, edges]);
+
+  const allTags = useMemo(() => {
+    const counts = new Map();
+    for (const n of notes) {
+      const merged = new Set([...(n.tags || []), ...extractInlineTags(n.content)]);
+      for (const t of merged) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [notes]);
+
+  // Note CRUD
+  const createNote = useCallback(
+    async (partial = {}, openInCodex = true) => {
+      const now = Date.now();
+      const title = partial.title?.trim() || 'Untitled Scroll';
+      const note = {
+        id: partial.id || createId('n'),
+        title,
+        domainId: resolveDomainId(partial.domainId || domainFilter, domains),
+        maturity: partial.maturity || 'whisper',
+        tags: partial.tags || [],
+        aliases: partial.aliases || [],
+        source: partial.source || '',
+        pinned: Boolean(partial.pinned),
+        createdAt: now,
+        updatedAt: now,
+        content: partial.content ?? `# ${title}\n\n`,
+      };
+      notesRef.current = [note, ...notesRef.current];
+      setNotes((prev) => [note, ...prev]);
+      await putRecord('notes', note);
+      if (openInCodex) {
+        setActiveNoteId(note.id);
+        setActiveView('codex');
+      }
+      return note;
+    },
+    [domainFilter, domains, resolveDomainId, setActiveNoteId]
+  );
+
+  const updateNote = useCallback(async (id, patch, options = {}) => {
+    const current = notesRef.current.find((n) => n.id === id);
+    if (!current) return null;
+    const updated = { ...current, ...patch, updatedAt: Date.now() };
+    notesRef.current = notesRef.current.map((n) => (n.id === id ? updated : n));
+    setNotes((prev) => prev.map((n) => (n.id === id ? updated : n)));
+    await putRecord('notes', updated);
+    if (!options.skipRevision && patch.content !== undefined) {
+      if (revisionTimer.current) clearTimeout(revisionTimer.current);
+      const snap = { ...updated };
+      revisionTimer.current = setTimeout(() => {
+        putRecord('revisions', {
+          id: createId('rev'),
+          noteId: snap.id,
+          title: snap.title,
+          content: snap.content,
+          createdAt: Date.now(),
+        });
+      }, 2800);
+    }
+    return updated;
+  }, []);
+
+  const deleteNote = useCallback(
+    async (id) => {
+      const target = notes.find((n) => n.id === id);
+      const removedEdges = edges.filter((e) => e.sourceId === id || e.targetId === id);
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      setEdges((prev) => prev.filter((e) => e.sourceId !== id && e.targetId !== id));
+      await deleteRecord('notes', id);
+      for (const e of removedEdges) {
+        await deleteRecord('edges', e.id);
+      }
+      if (target) {
+        const trashItem = {
+          id: target.id,
+          note: target,
+          edges: removedEdges,
+          deletedAt: Date.now(),
+        };
+        await putRecord('trash', trashItem);
+        setTrash((prev) => [trashItem, ...prev.filter((t) => t.id !== trashItem.id)]);
+      }
+      if (activeNoteId === id) {
+        const next = notes.find((n) => n.id !== id);
+        setActiveNoteId(next?.id || null);
+      }
+      if (target) showToast(`Moved «${target.title}» to Trash (recoverable in Settings)`);
+    },
+    [notes, edges, activeNoteId, setActiveNoteId, showToast]
+  );
+
+  const duplicateNote = useCallback(async (id) => {
+    const src = notes.find((n) => n.id === id);
+    if (!src) return null;
+    const now = Date.now();
+    const copy = {
+      ...src,
+      id: createId('n'),
+      title: `${src.title} (Copy)`,
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setNotes((prev) => [copy, ...prev]);
+    await putRecord('notes', copy);
+    setActiveNoteId(copy.id);
+    setActiveView('codex');
+    showToast(`Duplicated «${src.title}»`);
+    return copy;
+  }, [notes, setActiveNoteId, showToast]);
+
+  const restoreFromTrash = useCallback(async (trashId) => {
+    const item = trash.find((t) => t.id === trashId);
+    if (!item?.note) return;
+    await putRecord('notes', item.note);
+    setNotes((prev) => [item.note, ...prev.filter((n) => n.id !== item.note.id)]);
+    const validIds = new Set([...notes.map((n) => n.id), item.note.id]);
+    const restoredEdges = (item.edges || []).filter((e) => validIds.has(e.sourceId) && validIds.has(e.targetId));
+    for (const e of restoredEdges) await putRecord('edges', e);
+    if (restoredEdges.length) setEdges((prev) => [...prev, ...restoredEdges]);
+    await deleteRecord('trash', trashId);
+    setTrash((prev) => prev.filter((t) => t.id !== trashId));
+    setActiveNoteId(item.note.id);
+    setActiveView('codex');
+    showToast(`Restored «${item.note.title}»`);
+  }, [trash, notes, setActiveNoteId, showToast]);
+
+  const deleteTrashForever = useCallback(async (trashId) => {
+    await deleteRecord('trash', trashId);
+    await deleteAttachmentsForNote(trashId);
+    setAttachmentMeta((prev) => prev.filter((a) => a.noteId !== trashId));
+    setTrash((prev) => prev.filter((t) => t.id !== trashId));
+    showToast('Permanently deleted from Trash');
+  }, [showToast]);
+
+  const emptyTrash = useCallback(async () => {
+    for (const item of trash) {
+      await deleteRecord('trash', item.id);
+      await deleteAttachmentsForNote(item.id);
+    }
+    const ids = new Set(trash.map((t) => t.id));
+    setAttachmentMeta((prev) => prev.filter((a) => !ids.has(a.noteId)));
+    setTrash([]);
+    showToast('Emptied Trash');
+  }, [trash, showToast]);
+
+  /**
+   * Globally renames or merges a tag across ALL Scrolls (both note.tags[] and inline #tags).
+   */
+  const renameTagGlobally = useCallback(async (oldRaw, newRaw) => {
+    const oldTag = sanitizeTag(oldRaw);
+    const newTag = sanitizeTag(newRaw);
+    if (!oldTag || !newTag || oldTag === newTag) return 0;
+
+    let changedCount = 0;
+    const updatedNotes = [];
+    const nextList = notes.map((n) => {
+      const hasMeta = (n.tags || []).some((t) => t.toLowerCase() === oldTag);
+      const nextContent = replaceInlineTag(n.content || '', oldTag, newTag);
+      const contentChanged = nextContent !== (n.content || '');
+      if (!hasMeta && !contentChanged) return n;
+
+      const nextTags = Array.from(
+        new Set((n.tags || []).map((t) => (t.toLowerCase() === oldTag ? newTag : t)))
+      );
+      const updated = { ...n, tags: nextTags, content: nextContent, updatedAt: Date.now() };
+      updatedNotes.push(updated);
+      changedCount++;
+      return updated;
+    });
+
+    if (changedCount > 0) {
+      setNotes(nextList);
+      for (const u of updatedNotes) await putRecord('notes', u);
+      if (tagFilter === oldTag) setTagFilter(newTag);
+      showToast(`Renamed #${oldTag} → #${newTag} across ${changedCount} scroll${changedCount === 1 ? '' : 's'}`);
+    }
+    return changedCount;
+  }, [notes, tagFilter, showToast]);
+
+  /**
+   * Globally removes a tag from ALL Scrolls (both note.tags[] and inline #tags).
+   */
+  const deleteTagGlobally = useCallback(async (rawTag) => {
+    const target = sanitizeTag(rawTag);
+    if (!target) return 0;
+
+    let changedCount = 0;
+    const updatedNotes = [];
+    const nextList = notes.map((n) => {
+      const hasMeta = (n.tags || []).some((t) => t.toLowerCase() === target);
+      const nextContent = removeInlineTag(n.content || '', target);
+      const contentChanged = nextContent !== (n.content || '');
+      if (!hasMeta && !contentChanged) return n;
+
+      const nextTags = (n.tags || []).filter((t) => t.toLowerCase() !== target);
+      const updated = { ...n, tags: nextTags, content: nextContent, updatedAt: Date.now() };
+      updatedNotes.push(updated);
+      changedCount++;
+      return updated;
+    });
+
+    if (changedCount > 0) {
+      setNotes(nextList);
+      for (const u of updatedNotes) await putRecord('notes', u);
+      if (tagFilter === target) setTagFilter(null);
+      showToast(`Removed #${target} from ${changedCount} scroll${changedCount === 1 ? '' : 's'}`);
+    }
+    return changedCount;
+  }, [notes, tagFilter, showToast]);
+
+  const openNote = useCallback((id) => {
+    setActiveNoteId(id);
+    setActiveView('codex');
+  }, [setActiveNoteId]);
+
+  const openOrForgeByTitle = useCallback(
+    async (title) => {
+      const clean = String(title || '').trim();
+      if (!clean) return null;
+      const existing = notes.find(
+        (n) =>
+          n.title.toLowerCase() === clean.toLowerCase() ||
+          (n.aliases || []).some((a) => String(a).toLowerCase() === clean.toLowerCase())
+      );
+      if (existing) {
+        setActiveNoteId(existing.id);
+        setActiveView('codex');
+        return existing;
+      }
+      const forged = await createNote({
+        title: clean,
+        maturity: 'whisper',
+        content: `# ${clean}\n\nForged from a chamber reference. Capture the core claim, evidence, and opposing tension below.\n`,
+      });
+      showToast(`Forged new scroll «${clean}»`);
+      return forged;
+    },
+    [notes, createNote, showToast]
+  );
+
+  const openDailyChronicle = useCallback(async () => {
+    const title = todayChronicleTitle();
+    const existing = notes.find((n) => n.title === title);
+    if (existing) {
+      openNote(existing.id);
+      return existing;
+    }
+    const created = await createNote({
+      title,
+      domainId: resolveDomainId('history', domains),
+      maturity: 'whisper',
+      tags: ['chronicle', 'daily'],
+      content: `# ${title}\n\n## Morning Signal\nWhat single question deserves the Throne's undivided focus today?\n\n## Sparks & Observations\n- \n\n## Connections Forged\n- \n\n## Evening Audit\nWhat assumption changed today?\n`,
+    });
+    showToast(`Opened ${title}`);
+    return created;
+  }, [notes, openNote, createNote, showToast]);
+
+  const fetchRevisions = useCallback((noteId) => getRevisionsForNote(noteId), []);
+  const fetchAttachments = useCallback((noteId) => getAttachmentsForNote(noteId), []);
+
+  const attachFileToNote = useCallback(async (noteId, file) => {
+    if (!noteId || !file) return null;
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      showToast(`${file.name} exceeds the 40 MB limit.`, 'warn');
+      return null;
+    }
+    const record = buildAttachmentRecord(noteId, file);
+    await putRecord('attachments', record);
+    const { data: _data, ...meta } = record;
+    setAttachmentMeta((prev) => [meta, ...prev]);
+    showToast(`Attached «${file.name}»`);
+    return record;
+  }, [showToast]);
+
+  const removeAttachment = useCallback(async (attachmentId) => {
+    await deleteRecord('attachments', attachmentId);
+    setAttachmentMeta((prev) => prev.filter((a) => a.id !== attachmentId));
+    showToast('Removed attachment');
+  }, [showToast]);
+
+  const importDocumentsBatch = useCallback(async (fileList, targetDomainId, onProgress) => {
+    const result = await ingestFiles(fileList, domains, targetDomainId || domainFilter || domains[0]?.id, onProgress);
+    if (result.notes.length) {
+      setNotes((prev) => [...result.notes, ...prev]);
+      for (const n of result.notes) await putRecord('notes', n);
+      setActiveNoteId(result.notes[0].id);
+    }
+    if (result.attachments.length) {
+      for (const att of result.attachments) await putRecord('attachments', att);
+      const metas = result.attachments.map(({ data: _data, ...meta }) => meta);
+      setAttachmentMeta((prev) => [...metas, ...prev]);
+    }
+    if (result.errors.length) {
+      showToast(`Imported ${result.notes.length} (${result.errors.length} failed)`, 'warn');
+    } else if (result.notes.length) {
+      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'} into the Keep`);
+    }
+    return result;
+  }, [domains, domainFilter, showToast]);
+
+  const attachmentCountsByNote = useMemo(() => {
+    const counts = new Map();
+    for (const a of attachmentMeta) {
+      counts.set(a.noteId, (counts.get(a.noteId) || 0) + 1);
+    }
+    return counts;
+  }, [attachmentMeta]);
+
+  // Typed Edges CRUD
+  const upsertEdge = useCallback(async ({ sourceId, targetId, type = 'supports', rationale = '' }) => {
+    if (!sourceId || !targetId || sourceId === targetId) return null;
+    const existing = edges.find((e) => e.sourceId === sourceId && e.targetId === targetId);
+    const edge = {
+      id: existing?.id || createId('e'),
+      sourceId,
+      targetId,
+      type,
+      rationale,
+    };
+    setEdges((prev) => {
+      const idx = prev.findIndex((e) => e.id === edge.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = edge;
+        return next;
+      }
+      return [...prev, edge];
+    });
+    await putRecord('edges', edge);
+    return edge;
+  }, [edges]);
+
+  const removeEdge = useCallback(async (edgeId) => {
+    setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+    await deleteRecord('edges', edgeId);
+  }, []);
+
+  // Domains CRUD
+  const saveDomain = useCallback(async (domain) => {
+    const record = { ...domain, id: domain.id || createId('dom') };
+    setDomains((prev) => {
+      const idx = prev.findIndex((d) => d.id === record.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
+      return [...prev, record];
+    });
+    await putRecord('domains', record);
+    return record;
+  }, []);
+
+  const deleteDomain = useCallback(async (domainId) => {
+    if (domains.length <= 1) {
+      showToast('At least one Chamber must stand.', 'warn');
+      return;
+    }
+    const remaining = domains.filter((d) => d.id !== domainId);
+    const fallback = remaining[0];
+    setDomains(remaining);
+    await deleteRecord('domains', domainId);
+
+    const moved = [];
+    const nextNotes = notesRef.current.map((n) => {
+      if (n.domainId !== domainId) return n;
+      const updated = { ...n, domainId: fallback.id, updatedAt: Date.now() };
+      moved.push(updated);
+      return updated;
+    });
+    if (moved.length) {
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      for (const u of moved) {
+        await putRecord('notes', u);
+      }
+      showToast(`Moved ${moved.length} scroll${moved.length === 1 ? '' : 's'} → ${fallback.name}`);
+    }
+    if (domainFilter === domainId) setDomainFilter(null);
+  }, [domains, domainFilter, showToast]);
+
+  // War Table Maps CRUD
+  const saveMap = useCallback(async (mapObj) => {
+    const record = { ...mapObj, updatedAt: Date.now() };
+    setMaps((prev) => {
+      const idx = prev.findIndex((m) => m.id === record.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
+      return [record, ...prev];
+    });
+    await putRecord('maps', record);
+    return record;
+  }, []);
+
+  const createMap = useCallback(async (title = 'New War Map') => {
+    const record = {
+      id: createId('map'),
+      title,
+      description: 'Spatial campaign table for mapping concepts, claims, and tensions.',
+      updatedAt: Date.now(),
+      viewport: { x: 80, y: 60, zoom: 1 },
+      frames: [],
+      nodes: [],
+      links: [],
+    };
+    await saveMap(record);
+    setActiveMapId(record.id);
+    setActiveView('wartable');
+    return record;
+  }, [saveMap]);
+
+  const deleteMap = useCallback(async (mapId) => {
+    setMaps((prev) => prev.filter((m) => m.id !== mapId));
+    await deleteRecord('maps', mapId);
+    if (activeMapId === mapId) {
+      setActiveMapId(maps.find((m) => m.id !== mapId)?.id || null);
+    }
+  }, [activeMapId, maps]);
+
+  // Small Council CRUD
+  const saveCouncilSession = useCallback(async (session) => {
+    const record = { ...session, updatedAt: Date.now() };
+    setCouncil((prev) => {
+      const idx = prev.findIndex((c) => c.id === record.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
+      return [record, ...prev];
+    });
+    await putRecord('council', record);
+    return record;
+  }, []);
+
+  const createCouncilSession = useCallback(async (partial = {}) => {
+    const now = Date.now();
+    const record = {
+      id: createId('cs'),
+      title: partial.title || 'New Council Inquiry',
+      question: partial.question || '',
+      focusNoteIds: partial.focusNoteIds || [],
+      promptSeed: Math.floor(Math.random() * 4),
+      createdAt: now,
+      updatedAt: now,
+      entries: {},
+      synthesis: '',
+      sealedNoteId: null,
+    };
+    await saveCouncilSession(record);
+    setActiveCouncilId(record.id);
+    setActiveView('council');
+    return record;
+  }, [saveCouncilSession]);
+
+  const deleteCouncilSession = useCallback(async (id) => {
+    setCouncil((prev) => prev.filter((c) => c.id !== id));
+    await deleteRecord('council', id);
+    if (activeCouncilId === id) {
+      setActiveCouncilId(council.find((c) => c.id !== id)?.id || null);
+    }
+  }, [activeCouncilId, council]);
+
+  // Bulk import / reset
+  const importNotesBatch = useCallback(async (newNotes) => {
+    if (!newNotes.length) return;
+    setNotes((prev) => [...newNotes, ...prev]);
+    for (const n of newNotes) {
+      await putRecord('notes', n);
+    }
+    setActiveNoteId(newNotes[0].id);
+    showToast(`Imported ${newNotes.length} scroll${newNotes.length === 1 ? '' : 's'} into the Keep`);
+  }, [showToast]);
+
+  const replaceVaultFromSnapshot = useCallback(async (snapshot) => {
+    const normalized = {
+      domains: snapshot.domains?.length ? snapshot.domains : DEFAULT_DOMAINS,
+      notes: snapshot.notes || [],
+      edges: snapshot.edges || [],
+      maps: snapshot.maps || [],
+      council: snapshot.council || [],
+      revisions: snapshot.revisions || [],
+    };
+    await replaceEntireVault(normalized);
+    setDomains(normalized.domains);
+    setNotes(normalized.notes);
+    setEdges(normalized.edges);
+    setMaps(normalized.maps);
+    setCouncil(normalized.council);
+    setActiveNoteId(normalized.notes[0]?.id || null);
+    setActiveMapId(normalized.maps[0]?.id || null);
+    setActiveCouncilId(normalized.council[0]?.id || null);
+    showToast('Vault restored from snapshot');
+  }, [showToast]);
+
+  const resetToSeed = useCallback(async () => {
+    const seed = buildSeedVault();
+    await replaceVaultFromSnapshot(seed);
+    showToast('Restored starter Red Keep archive');
+  }, [replaceVaultFromSnapshot, showToast]);
+
+  const summonRandomNote = useCallback(() => {
+    if (!notes.length) return;
+    const picked = notes[Math.floor(Math.random() * notes.length)];
+    openNote(picked.id);
+    showToast(`Serendipity walk → «${picked.title}»`);
+  }, [notes, openNote, showToast]);
+
+  const value = {
+    ready,
+    notes,
+    edges,
+    domains,
+    maps,
+    council,
+    attachmentMeta,
+    attachmentCountsByNote,
+    trash,
+    vaultIndex,
+    allTags,
+    activeView,
+    setActiveView,
+    activeNoteId,
+    setActiveNoteId,
+    canGoBack,
+    canGoForward,
+    goBackNote,
+    goForwardNote,
+    domainFilter,
+    setDomainFilter,
+    tagFilter,
+    setTagFilter,
+    searchQuery,
+    setSearchQuery,
+    paletteOpen,
+    setPaletteOpen,
+    captureOpen,
+    setCaptureOpen,
+    settingsOpen,
+    setSettingsOpen,
+    settingsTab,
+    setSettingsTab,
+    openSettings,
+    zenMode,
+    setZenMode,
+    activeCouncilId,
+    setActiveCouncilId,
+    activeMapId,
+    setActiveMapId,
+    toast,
+    showToast,
+    createNote,
+    updateNote,
+    deleteNote,
+    duplicateNote,
+    restoreFromTrash,
+    deleteTrashForever,
+    emptyTrash,
+    renameTagGlobally,
+    deleteTagGlobally,
+    openNote,
+    openOrForgeByTitle,
+    openDailyChronicle,
+    fetchRevisions,
+    fetchAttachments,
+    attachFileToNote,
+    removeAttachment,
+    importDocumentsBatch,
+    upsertEdge,
+    removeEdge,
+    saveDomain,
+    deleteDomain,
+    saveMap,
+    createMap,
+    deleteMap,
+    saveCouncilSession,
+    createCouncilSession,
+    deleteCouncilSession,
+    importNotesBatch,
+    replaceVaultFromSnapshot,
+    resetToSeed,
+    summonRandomNote,
+  };
+
+  return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
+}
+
+export function useVault() {
+  const ctx = useContext(VaultContext);
+  if (!ctx) throw new Error('useVault must be used within VaultProvider');
+  return ctx;
+}

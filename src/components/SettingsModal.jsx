@@ -1,0 +1,624 @@
+import React, { useRef, useState } from 'react';
+import {
+  Check,
+  Download,
+  FileArchive,
+  FileUp,
+  Hash,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { formatRelativeTime } from '../db/schema';
+import { downloadVaultJSON, downloadVaultMarkdownZip } from '../db/vaultIO';
+import { ACCEPTED_FILE_EXTENSIONS } from '../engine/documentImporter';
+import { loadAIConfig, saveAIConfig } from '../engine/councilEngine';
+import { sanitizeTag } from '../engine/wikilinkParser';
+import { useVault } from '../state/VaultContext';
+
+const PRESET_COLORS = ['#c89b5a', '#c95c48', '#7b97ab', '#6e9a82', '#b8845e', '#a38976', '#c4453d', '#8fa399'];
+
+export function SettingsModal() {
+  const {
+    notes,
+    domains,
+    edges,
+    attachmentMeta,
+    allTags,
+    trash,
+    settingsOpen,
+    setSettingsOpen,
+    settingsTab,
+    setSettingsTab,
+    setActiveView,
+    setTagFilter,
+    saveDomain,
+    deleteDomain,
+    renameTagGlobally,
+    deleteTagGlobally,
+    restoreFromTrash,
+    deleteTrashForever,
+    emptyTrash,
+    importDocumentsBatch,
+    replaceVaultFromSnapshot,
+    resetToSeed,
+    showToast,
+  } = useVault();
+
+  const tab = settingsTab || 'vault';
+  const setTab = setSettingsTab;
+
+  const [newDomName, setNewDomName] = useState('');
+  const [newDomSub, setNewDomSub] = useState('');
+  const [newDomColor, setNewDomColor] = useState(PRESET_COLORS[0]);
+  const [aiCfg, setAiCfg] = useState(() => loadAIConfig());
+  const [importBusy, setImportBusy] = useState(false);
+  const [importStatus, setImportStatus] = useState('');
+  const [importErrors, setImportErrors] = useState([]);
+  const [importDomainId, setImportDomainId] = useState('');
+  const [dragActive, setDragActive] = useState(false);
+
+  // Tag Manager state
+  const [tagSearch, setTagSearch] = useState('');
+  const [editingTag, setEditingTag] = useState(null);
+  const [editingTagDraft, setEditingTagDraft] = useState('');
+
+  const fileInputRef = useRef(null);
+  const jsonInputRef = useRef(null);
+
+  if (!settingsOpen) return null;
+
+  const filteredTags = allTags.filter((t) =>
+    !tagSearch.trim() || t.tag.toLowerCase().includes(tagSearch.trim().toLowerCase())
+  );
+
+  const commitTagRename = async (oldTag) => {
+    const clean = sanitizeTag(editingTagDraft);
+    setEditingTag(null);
+    setEditingTagDraft('');
+    if (!clean || clean === oldTag) return;
+    await renameTagGlobally(oldTag, clean);
+  };
+
+  const processFiles = async (fileList) => {
+    if (!fileList?.length) return;
+    setImportBusy(true);
+    setImportErrors([]);
+    setImportStatus('Preparing files…');
+    try {
+      const targetDom = importDomainId || domains[0]?.id;
+      const result = await importDocumentsBatch(fileList, targetDom, (msg) => setImportStatus(msg));
+      if (result.errors.length) {
+        setImportErrors(result.errors);
+      }
+      if (result.notes.length && !result.errors.length) {
+        setActiveView('codex');
+        setSettingsOpen(false);
+      }
+    } catch (err) {
+      setImportErrors([err?.message || 'Import failed']);
+      showToast(`Import failed: ${err.message}`, 'warn');
+    } finally {
+      setImportBusy(false);
+      setImportStatus('');
+    }
+  };
+
+  const handleImportFiles = async (e) => {
+    const files = e.target.files;
+    if (files?.length) await processFiles(files);
+    e.target.value = '';
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    setDragActive(false);
+    if (e.dataTransfer?.files?.length) {
+      await processFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleImportJson = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const snapshot = JSON.parse(text);
+      if (!snapshot.notes) throw new Error('Invalid Red Keep snapshot format.');
+      await replaceVaultFromSnapshot(snapshot);
+    } catch (err) {
+      showToast(`Snapshot restore failed: ${err.message}`);
+    }
+    e.target.value = '';
+  };
+
+  const handleAddDomain = async (e) => {
+    e.preventDefault();
+    if (!newDomName.trim()) return;
+    const angle = Math.round((domains.length * 52) % 360) - 90;
+    await saveDomain({
+      name: newDomName.trim(),
+      subtitle: newDomSub.trim() || 'Custom Wing',
+      color: newDomColor,
+      angle,
+    });
+    setNewDomName('');
+    setNewDomSub('');
+    showToast('Added new Chamber Wing');
+  };
+
+  const handleSaveAI = (e) => {
+    e.preventDefault();
+    saveAIConfig(aiCfg);
+    showToast('Saved AI Bridge locally in browser');
+  };
+
+  return (
+    <div className="rk-modal-backdrop" onMouseDown={() => setSettingsOpen(false)}>
+      <div
+        className="rk-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keep Settings and Vault I/O"
+        style={{ width: 690 }}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="rk-modal-header">
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: 14, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+            Keep Settings, Sigils &amp; Vault I/O
+          </div>
+          <button type="button" className="rk-btn-icon" onClick={() => setSettingsOpen(false)}>
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="rk-inspector-tabs" style={{ padding: '0 10px' }}>
+          <button type="button" className={tab === 'vault' ? 'active' : ''} onClick={() => setTab('vault')}>
+            Vault I/O
+          </button>
+          <button type="button" className={tab === 'tags' ? 'active' : ''} onClick={() => setTab('tags')}>
+            Sigils ({allTags.length})
+          </button>
+          <button type="button" className={tab === 'domains' ? 'active' : ''} onClick={() => setTab('domains')}>
+            Chambers ({domains.length})
+          </button>
+          <button type="button" className={tab === 'trash' ? 'active' : ''} onClick={() => setTab('trash')}>
+            Trash ({trash.length})
+          </button>
+          <button type="button" className={tab === 'ai' ? 'active' : ''} onClick={() => setTab('ai')}>
+            AI Bridge
+          </button>
+        </div>
+
+        <div className="rk-modal-body">
+          {tab === 'vault' && (
+            <>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                Your entire second brain persists locally inside your browser’s <strong>IndexedDB</strong>—offline, instant, and private. Currently holding <strong>{notes.length} scrolls</strong> and <strong>{attachmentMeta.length} stored attachment{attachmentMeta.length === 1 ? '' : 's'}</strong>.
+              </div>
+
+              {/* Multi-Format Drag & Drop Document Importer */}
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                style={{
+                  border: `1.5px dashed ${dragActive ? 'var(--bronze-light)' : 'var(--border-strong)'}`,
+                  borderRadius: 'var(--radius-md)',
+                  background: dragActive ? 'rgba(200, 155, 90, 0.08)' : 'var(--bg-chamber)',
+                  padding: '18px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  gap: 10,
+                  transition: 'background-color 140ms ease, border-color 140ms ease',
+                }}
+              >
+                <FileUp size={22} style={{ color: 'var(--bronze-light)' }} />
+                <div>
+                  <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>
+                    Drop PDFs, Word Docs, Markdown, CSV, HTML, Images or Audio
+                  </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    PDF &amp; DOCX text is extracted locally into searchable Scrolls, while the original file stays attached offline (max 40 MB/file).
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <select
+                    value={importDomainId || domains[0]?.id || ''}
+                    onChange={(e) => setImportDomainId(e.target.value)}
+                    style={{ fontSize: 12, padding: '5px 8px' }}
+                    aria-label="Target chamber for imported files"
+                  >
+                    {domains.map((d) => (
+                      <option key={d.id} value={d.id}>Into: {d.name}</option>
+                    ))}
+                  </select>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ACCEPTED_FILE_EXTENSIONS}
+                    multiple
+                    hidden
+                    onChange={handleImportFiles}
+                  />
+                  <button
+                    type="button"
+                    className="rk-btn rk-btn-primary"
+                    disabled={importBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    {importBusy ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+                    {importBusy ? 'Importing…' : 'Choose Files'}
+                  </button>
+                </div>
+                {importStatus && (
+                  <div style={{ fontSize: 11.5, color: 'var(--bronze-light)', fontFamily: 'var(--font-mono)' }}>
+                    {importStatus}
+                  </div>
+                )}
+                {importErrors.length > 0 && (
+                  <div style={{ width: '100%', textAlign: 'left', fontSize: 11.5, color: '#e69b94', background: 'rgba(196,69,61,0.10)', border: '1px solid var(--border-crimson)', borderRadius: 5, padding: '8px 10px' }}>
+                    {importErrors.map((err, i) => (
+                      <div key={i}>• {err}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rk-diag-grid">
+                <div className="rk-panel-card" style={{ padding: 14 }}>
+                  <div className="rk-section-title">Export Archive</div>
+                  <button
+                    type="button"
+                    className="rk-btn rk-btn-bronze"
+                    onClick={() => downloadVaultMarkdownZip(notes, domains, edges)}
+                  >
+                    <FileArchive size={14} /> Obsidian Markdown (.zip)
+                  </button>
+                  <button type="button" className="rk-btn" onClick={() => downloadVaultJSON()}>
+                    <Download size={14} /> Full JSON Snapshot
+                  </button>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
+                    JSON snapshots capture all text, links, maps &amp; an attachment manifest (binary PDFs/media remain in IndexedDB; download originals via each Scroll’s Files tab).
+                  </div>
+                </div>
+
+                <div className="rk-panel-card" style={{ padding: 14 }}>
+                  <div className="rk-section-title">Restore Snapshot</div>
+                  <input ref={jsonInputRef} type="file" accept=".json" hidden onChange={handleImportJson} />
+                  <button type="button" className="rk-btn" onClick={() => jsonInputRef.current?.click()}>
+                    <Upload size={14} /> Restore JSON Snapshot
+                  </button>
+                  <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
+                    Restores notes, typed edges, chambers, War Table maps, and Small Council sessions from a previous backup.
+                  </div>
+                </div>
+              </div>
+
+              <div className="rk-divider" />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Reset back to the curated 20-scroll Red Keep starter archive.
+                </div>
+                <button
+                  type="button"
+                  className="rk-btn"
+                  style={{ color: '#df8078', borderColor: 'var(--border-crimson)' }}
+                  onClick={() => {
+                    if (window.confirm('Replace current vault with the starter archive? Export first to keep your edits.')) {
+                      resetToSeed();
+                      setSettingsOpen(false);
+                    }
+                  }}
+                >
+                  <RotateCcw size={13} /> Reset Seed
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'tags' && (
+            <>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                Rename, merge, or delete any Sigil (<code>#tag</code>) across <strong>every Scroll</strong>—updating both metadata tags and inline <code>#tags</code> inside your writing (code blocks untouched). Renaming a tag to one that already exists cleanly merges them.
+              </div>
+
+              <div style={{ position: 'relative' }}>
+                <Search size={13.5} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-faint)' }} />
+                <input
+                  type="text"
+                  placeholder="Filter Sigils…"
+                  value={tagSearch}
+                  onChange={(e) => setTagSearch(e.target.value)}
+                  style={{ width: '100%', paddingLeft: 30 }}
+                />
+              </div>
+
+              {filteredTags.length === 0 ? (
+                <div className="rk-empty" style={{ padding: 24, fontSize: 12.5 }}>
+                  No Sigils match.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 340, overflowY: 'auto', paddingRight: 2 }}>
+                  {filteredTags.map((t) => {
+                    const isEditing = editingTag === t.tag;
+                    return (
+                      <div
+                        key={t.tag}
+                        className="rk-link-card"
+                        style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                      >
+                        {isEditing ? (
+                          <form
+                            style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              commitTagRename(t.tag);
+                            }}
+                          >
+                            <Hash size={13} style={{ color: 'var(--bronze)' }} />
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingTagDraft}
+                              onChange={(e) => setEditingTagDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  setEditingTag(null);
+                                  setEditingTagDraft('');
+                                }
+                              }}
+                              style={{ flex: 1, fontSize: 12.5, padding: '4px 8px', fontFamily: 'var(--font-mono)' }}
+                            />
+                            <button type="submit" className="rk-btn rk-btn-bronze" style={{ padding: '4px 8px', fontSize: 11 }}>
+                              <Check size={12} /> Save
+                            </button>
+                            <button type="button" className="rk-btn-icon" style={{ width: 24, height: 24 }} onClick={() => setEditingTag(null)}>
+                              <X size={13} />
+                            </button>
+                          </form>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, textAlign: 'left' }}
+                              title="Filter Codex by this Sigil"
+                              onClick={() => {
+                                setTagFilter(t.tag);
+                                setActiveView('codex');
+                                setSettingsOpen(false);
+                              }}
+                            >
+                              <Hash size={13} style={{ color: 'var(--bronze)' }} />
+                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--text-primary)' }}>
+                                {t.tag}
+                              </span>
+                              <span className="rk-chip rk-chip-mono" style={{ fontSize: 10 }}>
+                                {t.count} scroll{t.count === 1 ? '' : 's'}
+                              </span>
+                            </button>
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                type="button"
+                                className="rk-btn"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                title="Rename or merge this tag across all Scrolls"
+                                onClick={() => {
+                                  setEditingTag(t.tag);
+                                  setEditingTagDraft(t.tag);
+                                }}
+                              >
+                                <Pencil size={11} /> Rename
+                              </button>
+                              <button
+                                type="button"
+                                className="rk-btn-icon"
+                                style={{ width: 26, height: 26, color: '#c46c64' }}
+                                title={`Remove #${t.tag} from all Scrolls`}
+                                onClick={() => {
+                                  if (window.confirm(`Remove #${t.tag} from all ${t.count} scroll(s)?`)) {
+                                    deleteTagGlobally(t.tag);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'trash' && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  Deleted Scrolls rest safely here with their relationship links intact so nothing is ever lost by accident.
+                </div>
+                {trash.length > 0 && (
+                  <button
+                    type="button"
+                    className="rk-btn"
+                    style={{ color: '#df8078', borderColor: 'var(--border-crimson)', flexShrink: 0 }}
+                    onClick={() => {
+                      if (window.confirm(`Permanently empty all ${trash.length} scroll(s) from Trash?`)) {
+                        emptyTrash();
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} /> Empty Trash
+                  </button>
+                )}
+              </div>
+
+              {trash.length === 0 ? (
+                <div className="rk-empty" style={{ padding: 28, fontSize: 12.5 }}>
+                  Trash is empty.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 340, overflowY: 'auto' }}>
+                  {trash.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rk-link-card"
+                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.note?.title || 'Untitled Scroll'}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
+                          deleted {formatRelativeTime(item.deletedAt)} · {(item.edges || []).length} link{(item.edges || []).length === 1 ? '' : 's'} preserved
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="rk-btn rk-btn-bronze"
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          onClick={() => restoreFromTrash(item.id)}
+                        >
+                          <Undo2 size={12} /> Restore
+                        </button>
+                        <button
+                          type="button"
+                          className="rk-btn-icon"
+                          style={{ width: 28, height: 28, color: '#c46c64' }}
+                          title="Delete permanently"
+                          onClick={() => {
+                            if (window.confirm(`Permanently delete «${item.note?.title}»? This cannot be undone.`)) {
+                              deleteTrashForever(item.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={13.5} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'domains' && (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {domains.map((d) => (
+                  <div key={d.id} className="rk-link-card" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <span className="rk-domain-dot" style={{ background: d.color, width: 10, height: 10 }} />
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>{d.name}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.subtitle}</div>
+                      </div>
+                    </div>
+                    {domains.length > 1 && (
+                      <button type="button" className="rk-btn-icon" style={{ color: '#c46c64' }} onClick={() => deleteDomain(d.id)}>
+                        <Trash2 size={13.5} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <form onSubmit={handleAddDomain} className="rk-panel-card" style={{ padding: 14 }}>
+                <div className="rk-section-title">Commission New Chamber Wing</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <input type="text" placeholder="Chamber name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
+                  <input type="text" placeholder="Subtitle / focus…" value={newDomSub} onChange={(e) => setNewDomSub(e.target.value)} />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {PRESET_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewDomColor(c)}
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: '50%',
+                          background: c,
+                          border: newDomColor === c ? '2px solid #fff' : '2px solid transparent',
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <button type="submit" className="rk-btn rk-btn-bronze">
+                    <Plus size={13} /> Add Chamber
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
+
+          {tab === 'ai' && (
+            <form onSubmit={handleSaveAI} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                <KeyRound size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5, color: 'var(--bronze)' }} />
+                The Red Keep works 100% offline. Optionally connect your own API key (stored <strong>exclusively in your browser’s localStorage</strong>) to generate live Small Council advisor responses.
+              </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+                Provider
+                <select value={aiCfg.provider} onChange={(e) => setAiCfg({ ...aiCfg, provider: e.target.value })}>
+                  <option value="openai_compat">OpenAI / OpenRouter / Groq (Compatible)</option>
+                  <option value="gemini">Google Gemini REST API</option>
+                  <option value="ollama">Local Ollama (No key required)</option>
+                </select>
+              </label>
+              {aiCfg.provider !== 'gemini' && (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+                  Endpoint URL
+                  <input
+                    type="text"
+                    value={aiCfg.endpoint || ''}
+                    onChange={(e) => setAiCfg({ ...aiCfg, endpoint: e.target.value })}
+                    placeholder="https://api.openai.com/v1/chat/completions"
+                  />
+                </label>
+              )}
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+                Model
+                <input
+                  type="text"
+                  value={aiCfg.model || ''}
+                  onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                  placeholder={aiCfg.provider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini'}
+                />
+              </label>
+              {aiCfg.provider !== 'ollama' && (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+                  API Key (local only)
+                  <input
+                    type="password"
+                    value={aiCfg.apiKey || ''}
+                    onChange={(e) => setAiCfg({ ...aiCfg, apiKey: e.target.value })}
+                    placeholder="sk-… or AIza…"
+                  />
+                </label>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                <button type="submit" className="rk-btn rk-btn-primary">Save AI Bridge</button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,200 @@
+# The Red Keep — Second Brain & Thought Sanctum
+
+A local-first personal knowledge system and dialectical brainstorming workspace inspired by the Red Keep Throne Room. Capture ideas, weave bidirectional `[[wikilinks]]` and typed semantic relationships, interrogate beliefs across six Small Council lenses, map arguments spatially on the War Table, and import PDFs, Word docs, Markdown, and media—100% offline in your browser.
+
+---
+
+## Quick Start (Mac & Desktop)
+
+**Requires:** Node.js `20.19.0+` or `22.12.0+` (or Python 3 to serve the pre-built `dist/` folder directly).
+
+### Option A — Build & run with Node.js
+```bash
+cd ~/"Second Brain"/red-keep
+npm install
+npm run build
+npm run preview
+```
+Open **`http://localhost:4173`** in Safari, Chrome, Arc, or Firefox.
+
+### Option B — Instant launch (no `npm install`)
+Since `dist/` is already pre-built inside the archive:
+```bash
+cd ~/"Second Brain"/red-keep/dist
+python3 -m http.server 4173
+```
+Open **`http://localhost:4173`**.
+
+### Development mode
+```bash
+npm run dev      # http://localhost:5173 with live reload
+npm run lint     # Run oxlint checks
+```
+
+### Static web hosting
+Upload the `dist/` folder to **Netlify Drop**, **Vercel**, or **Cloudflare Pages** (build command: `npm run build`, output directory: `dist`). The Vite config uses `base: './'`, so it works at either a root domain or a subpath.
+
+> **Important:** All vault data lives inside **that specific browser and URL's IndexedDB**. Stick to one browser/port (e.g., `http://localhost:4173`) and export periodic backups from **Settings → Vault I/O**.
+
+---
+
+## Core Architecture & Maturity Pipeline
+
+Knowledge progresses through four Zettelkasten forging stages:
+
+| Stage | Role | Color Marker |
+|---|---|---|
+| **Whisper** | *Fleeting* — raw sparks, questions, fragments captured in flight | Stone grey |
+| **Scroll** | *Literature* — readings, quotes, PDFs, web clips, observations | Antique gold |
+| **Tome** | *Evergreen* — atomic, original, well-linked principles and models | Burnished copper |
+| **Decree** | *Thesis* — synthesized doctrines, essays, manifestos, firm convictions | Crimson |
+
+Default **Houses & Wings (Domains)** organize the Keep around six customizable chambers (*Tower of the Hand*, *Citadel of Inquiry*, *Alchemists' Guild*, *Baelor's Archive*, *Maesters' Observatory*, *Shadow Court*). You can add, recolor, or remove Chambers anytime in **Settings → Chambers**.
+
+---
+
+## The Five Chambers & How to Use Them
+
+### 1. The Throne Hall (Knowledge Graph)
+An interactive high-DPI HTML5 Canvas constellation layered over the Red Keep Great Hall.
+- **Three Layout Modes:**
+  - **Throne Radial:** Sovereign **Iron Throne** center encircled by the six Chamber wings. High-maturity **Decrees** and pinned Scrolls sit closest to the throne.
+  - **Organic Force:** Live velocity-damped spring/repulsion physics simulation you can drag and rearrange.
+  - **Maturity Tiers:** Vertical columns from *Whisper* → *Scroll* → *Tome* → *Decree*.
+- **Edge Filters:** Toggle between **All Edges**, **Typed Only**, and **Tensions** (`contradicts` / `questions`).
+- **Hidden Bridge Pathfinder:** Click **Hidden Bridge**, pick an origin and destination Scroll, and the shortest BFS conceptual path illuminates across the graph with a clickable hop-by-hop ribbon.
+- **Node Inspector Drawer:** Click any node to preview its prose, centrality score (**PageRank `PR`**), typed connections, and unlinked semantic echoes; jump straight into **Codex**, **Small Council**, or **Hidden Bridge**.
+- **Mouse controls:** Drag background to pan · Scroll wheel to zoom · Drag any node to reposition · **Double-click** a node to open it in The Codex · Reset button centers the view.
+
+### 2. The Codex (Writing, Linking & Attachments)
+A three-column Second-Brain editor built for atomic thinking and refactoring.
+- **Left Scroll Rail:** Search, sort by *Recent*, *Crown Hubs (PageRank)*, *Maturity*, or *A → Z*, create blank Scrolls, or click **`Tpl`** to spawn from **6 structured templates**:
+  - *Atomic Evergreen Tome*
+  - *Book / Paper Distillation*
+  - *Decision Pre-Mortem*
+  - *First-Principles Breakdown*
+  - *Creative / Worldbuilding Codex*
+  - *Conversation / Synthesis Log*
+- **Editor Modes:** **Write**, **Split** (live Markdown + `[[wikilink]]` preview), and **Read**.
+- **Bidirectional `[[Wikilinks]]`:** Type `[[` to open live inline autocomplete (matches titles and aliases). Clicking a resolved link jumps there; clicking a dashed crimson broken link **forges that new Scroll** on the spot.
+- **Typed Semantic Relationships:** Use the **Links** tab in the right Inspector to bind explicit typed edges with a rationale: `supports`, `contradicts`, `inspires`, `derives_from`, `analogizes`, or `questions`.
+- **Unlinked Mentions:** Automatically detects plain-text mentions of a Scroll's title or aliases inside other Scrolls and offers a 1-click **Link** conversion.
+- **Formatting & Refactoring Toolbar:** Headings, bold, italic, blockquote, bullet list, code block, Markdown table, `[[Link]]` insert, **Extract Selection → Linked Scroll** (`Scissors` icon—replaces highlighted text with `[[New Scroll]]` and wires a `derives_from` edge), **Find & Replace**, and **Paperclip Attach**.
+- **Scroll Header Controls:** Back/Forward navigation arrows, **Pin to Throne**, **Duplicate Scroll**, **Export Single `.md`**, **Convene Small Council**, and **Move to Trash** (recoverable).
+- **Focus / Zen Mode:** Press **`⌘ + ⇧ + F`** (or click the expand icon) to hide the sidebar, Scroll rail, and Inspector for full-width distraction-free writing.
+- **Right Intelligence Inspector (4 tabs):**
+  - **Links:** Typed relation builder, outgoing links, incoming backlinks, unlinked mentions, and aliases.
+  - **Echoes:** Local **TF-IDF + cosine similarity + tag affinity + 2-hop graph overlap** surfacing related and cross-domain Scrolls with 1-click **+ Link**.
+  - **Files:** Drag-and-drop attachment zone and list for PDFs, images, audio, and docs attached to the active Scroll (**View / Play / Save / Delete**).
+  - **History:** Automatic timestamped revision snapshots saved in IndexedDB with 1-click **Restore**.
+
+### 3. The Small Council (Dialectical Brainstormer)
+Six specialized thinking lenses that pull live context—contradictions, closest neighbors, and distant cross-domain Scrolls—directly from your vault:
+- **Master of Whispers** *(Creative & Lateral)* — forced cross-domain analogies & inversions.
+- **Hand of the King** *(Systems & Strategy)* — feedback loops, leverage points & second-order effects.
+- **Grand Maester** *(Analytical & Evidence)* — base rates, falsifiability & closest-neighbor contrast.
+- **Lord Commander** *(Critical & Skeptic)* — steelmans vault contradictions & runs pre-mortems.
+- **Master of Laws** *(First Principles)* — strips jargon down to bedrock axioms.
+- **Master of Coin** *(Synthesis & Action)* — trade-offs & reversible 48-hour experiments.
+
+Workflow:
+1. Click **Convene Session** (or **Random Cross-Collision** to collide two distant Chambers).
+2. Attach one or more **Focus Scrolls** and enter your central question.
+3. Click **Rotate Prompts** for fresh variations, or **Ask AI** if you configured your own API key in **Settings → AI Bridge**.
+4. Click **Compile Draft** to synthesize offline, then **Seal as Decree** to create a new linked **Decree** wired with `derives_from` edges to every Focus Scroll.
+
+### 4. The War Table (Spatial Thinking Canvas)
+An infinite pan/zoom carved-slate spatial board for mapping essays, product strategy, and root-cause arguments.
+- Switch or create multiple saved **War Maps**.
+- Add **Vault Scroll cards**, editable **Claim cards**, and labeled **Region frames**.
+- Draw directional **typed SVG connectors** between cards (click the link icon on card A, then click card B).
+- **Edit connectors:** **Click** any connector label to cycle its relationship type (`supports → contradicts → inspires → derives_from → analogizes → questions`); **`Shift + Click`** a connector label to remove it.
+- **Compile:** Topologically gathers regions, cards, and relationships into a structured new Markdown Scroll in your Codex.
+- **Mouse controls:** Drag empty board to pan · Scroll wheel to zoom · Drag cards/frames to move · **Double-click** a Vault Scroll card to open it in The Codex · Reset button fits the map to view.
+
+### 5. Archive & Forge (Pipeline, Table & Diagnostics)
+- **Vault Analytics Bar:** Live **Total Words**, **Avg Links / Scroll**, **Stored Files**, and **Last Backup** reminder (click to open **Settings → Vault I/O**).
+- **Pipeline:** 4-column Zettelkasten Kanban (*Whisper* → *Scroll* → *Tome* → *Decree*) with 1-click **Promote** buttons.
+- **Ledger Table:** Searchable, Chamber/Stage-filterable table of every Scroll with inline Stage dropdowns and Move-to-Trash buttons.
+- **Diagnostics & Hubs:** **Crown Hubs** ranked strictly by PageRank centrality, **Un-forged `[[Links]]`** with 1-click **Forge Scroll**, **Dialectical Tensions** with 1-click **Resolve in Council**, and **Unlinked Orphans**.
+- **Synthesis Queue:** Prioritizes older or under-linked Whispers and Scrolls ready to refine or promote.
+
+### Rituals & Sidebar Navigation
+- **Daily Chronicle:** Opens or creates today's dated journal Scroll (`Chronicle YYYY-MM-DD`).
+- **Serendipity Walk:** Jumps to a random Scroll to spark unexpected collisions.
+- **Sigils (`#tags`):** Filter by any tag, expand beyond the top 14 with **`+N more` / `Show less`**, or click the pencil icon to open the **Global Tag Manager**.
+
+---
+
+## Tags / Sigils Management
+
+- **Add a tag on one Scroll:** Type into the dashed **`+ tag`** input below the metadata row and press **Return** (or pick from the live autocomplete dropdown). You can also write inline `#tags` directly inside the Markdown body.
+- **Rename a tag on one Scroll:** **Double-click** any `#tag` pill (or click its tiny pencil icon), edit, and press **Return** (`Esc` to cancel).
+- **Remove a tag from one Scroll:** Click the **`×`** on the tag pill.
+- **Global Tag Manager (`Settings → Sigils` or Sidebar pencil icon):**
+  - Search all tags with live Scroll counts.
+  - **Rename / Merge:** Renaming `#old` → `#new` updates both metadata `tags[]` and inline `#old` text across **every Scroll** (code blocks are never modified). Renaming to an existing tag merges and deduplicates them cleanly.
+  - **Delete globally:** Removes a tag across every Scroll in one click.
+
+---
+
+## Document, PDF & Media Uploads
+
+Open **Settings → Vault I/O** (drag & drop or **Choose Files**) to import files into any Chamber, or use the **Paperclip button / `Files` tab** inside any Scroll to attach files directly.
+
+| Format | What happens on import |
+|---|---|
+| **PDF (`.pdf`)** | Parsed offline via bundled `pdfjs-dist` worker into a page-by-page Scroll (`## Page 1`, `## Page 2`…); original PDF stays attached offline for inline viewing. Scanned/image-only PDFs attach cleanly for viewing with a notice. |
+| **Word (`.docx`)** | Raw text extracted offline via `mammoth` into a Scroll; original `.docx` stays attached. |
+| **Markdown / Text (`.md`, `.markdown`, `.txt`)** | Imports YAML frontmatter, `#tags`, aliases, and `[[wikilinks]]` straight into the graph. |
+| **CSV / TSV (`.csv`, `.tsv`)** | Converts header + first 200 rows into a Markdown table Scroll; original file stays attached. |
+| **HTML (`.html`, `.htm`)** | Safely parsed via `DOMParser` (scripts/styles removed) into structured Markdown. |
+| **Images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`)** | Stored offline in IndexedDB with inline modal preview & download. |
+| **Audio (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`)** | Stored offline in IndexedDB with inline HTML5 audio player & download. |
+
+> **Limits:** 40 MB max per file. Very large PDF text extracts are capped at ~85,000 characters inside the Scroll body to keep search fast while preserving the full original PDF inside **Files**.
+
+---
+
+## Keyboard Shortcuts & Interactions
+
+### Global
+| Action | Mac | Windows / Linux |
+|---|---|---|
+| Open Command Palette (omni-search & actions) | `⌘ + K` | `Ctrl + K` |
+| Quick Capture Whisper (Wax Seal) | `⌘ + Shift + N` | `Ctrl + Shift + N` |
+| Toggle Focus / Zen Writing Mode | `⌘ + Shift + F` | `Ctrl + Shift + F` |
+| Previous Scroll in history | `Alt + ←` | `Alt + ←` |
+| Next Scroll in history | `Alt + →` | `Alt + →` |
+| Close modal / palette / autocomplete | `Esc` | `Esc` |
+
+### Editor & Autocomplete
+| Action | Keys / Gesture |
+|---|---|
+| Trigger `[[wikilink]]` autocomplete | Type `[[` |
+| Navigate autocomplete / Command Palette | `↑` / `↓` |
+| Accept highlighted link or command | `Enter` or `Tab` |
+| Dismiss autocomplete | `Esc` |
+| Rename `#tag` chip inline | Double-click chip or click pencil icon → `Enter` (`Esc` cancels) |
+| Extract text into a new linked Scroll | Highlight text → click **Scissors** icon |
+
+### Throne Hall & War Table
+| Action | Gesture |
+|---|---|
+| Pan canvas | Drag empty background |
+| Zoom canvas | Scroll wheel / trackpad pinch |
+| Open Scroll in Codex | **Double-click** node or Vault Scroll card |
+| Cycle War Table connector type | **Click** connector label |
+| Delete War Table connector | **`Shift + Click`** connector label |
+
+---
+
+## Backups, Trash & Privacy
+
+- **100% Local-First:** Everything persists in your browser's **IndexedDB** (`red_keep_vault_db`, schema v3: `notes`, `edges`, `domains`, `maps`, `council`, `revisions`, `attachments`, `trash`). No accounts, telemetry, or external backend required.
+- **Trash Recovery (`Settings → Trash`):** Deleted Scrolls are soft-deleted with their relationship edges preserved so you can **Restore**, **Delete Forever**, or **Empty Trash** anytime.
+- **Exports (`Settings → Vault I/O`):**
+  - **Obsidian Markdown (`.zip`):** Exports every Scroll grouped into Chamber folders with full YAML frontmatter and typed relation references—ready for Obsidian or Logseq.
+  - **Full JSON Snapshot (`.json`):** Backs up all notes, edges, chambers, War Table maps, Small Council sessions, revisions, and an `attachmentManifest` (note: binary PDFs/media remain inside IndexedDB; download originals via each Scroll's **Files** tab).
+  - **Single-Scroll `.md`:** Export directly from the Codex header.
+- **Optional AI Bridge (`Settings → AI Bridge`):** The entire app works offline without any API key. If desired, configure your own key (OpenAI-compatible endpoints like OpenAI/OpenRouter/Groq, Google Gemini REST API, or local Ollama)—stored **exclusively in your browser's `localStorage`** (`rk_ai_config`) and never sent anywhere except the provider you specify.
