@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 
 /**
- * Procedural Red Keep Great Hall Architecture & Iron Throne Builder.
- * 100% offline — synthesizes high-resolution CanvasTextures for veined flagstone,
- * sandstone ashlar masonry, stained-glass rose window, crimson-gold banners,
- * and royal carpet runner. Uses InstancedMesh for 180+ forged Iron Throne swords
- * so rendering stays crisp and silky at 60fps.
+ * Procedural Red Keep Great Hall — High-Craft Game-Engine Architecture (Three.js).
+ * Inspired by the HBO Red Keep Throne Room & atmospheric mobile adventure halls
+ * (warm chiaroscuro lighting, real PMREM metallic reflections, leaded stained glass,
+ * sculpted overlapping-blade Iron Throne against the North dais, soft layered flame
+ * sprites, diagonal window light pools on worn marble, and 360° enclosed Gothic piers).
+ * 100% offline — zero external image/model requests.
  */
 
 function createCanvas(w, h) {
@@ -15,117 +16,285 @@ function createCanvas(w, h) {
   return c;
 }
 
-// ---------- Procedural Textures ----------
+// ---------- Procedural Metallic Reflection Environment (fixes black metal!) ----------
 
-function createFlagstoneTextures() {
-  const size = 512;
-  const colCanvas = createCanvas(size, size);
-  const bumpCanvas = createCanvas(size, size);
-  const ctx = colCanvas.getContext('2d');
-  const bCtx = bumpCanvas.getContext('2d');
+export function createHallEnvironment(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
 
-  ctx.fillStyle = '#181310';
-  ctx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#202020';
-  bCtx.fillRect(0, 0, size, size);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x1b120e);
 
-  const tiles = 4;
-  const step = size / tiles;
-  for (let r = 0; r < tiles; r++) {
-    for (let c = 0; c < tiles; c++) {
+  // Overhead warm clerestory glow
+  const topPanel = new THREE.Mesh(
+    new THREE.PlaneGeometry(36, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffd28c, side: THREE.DoubleSide })
+  );
+  topPanel.position.set(0, 14, 0);
+  topPanel.rotation.x = Math.PI / 2;
+  envScene.add(topPanel);
+
+  // Strong golden-rose window light behind the throne (bright specular steel rim!)
+  const northWindow = new THREE.Mesh(
+    new THREE.CircleGeometry(10, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffe2a4 })
+  );
+  northWindow.position.set(0, 6, -18);
+  envScene.add(northWindow);
+
+  // Side amber lancet light banks
+  for (const sx of [-1, 1]) {
+    const sideBank = new THREE.Mesh(
+      new THREE.PlaneGeometry(22, 9),
+      new THREE.MeshBasicMaterial({ color: sx === 1 ? 0xffb86a : 0xc97b4c, side: THREE.DoubleSide })
+    );
+    sideBank.position.set(sx * 18, 4, 0);
+    sideBank.rotation.y = sx === 1 ? -Math.PI / 2 : Math.PI / 2;
+    envScene.add(sideBank);
+  }
+
+  // Warm crimson hearth floor bounce
+  const floorBounce = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshBasicMaterial({ color: 0x5c2219, side: THREE.DoubleSide })
+  );
+  floorBounce.position.set(0, -10, 0);
+  floorBounce.rotation.x = -Math.PI / 2;
+  envScene.add(floorBounce);
+
+  // Subtle cool twilight fill from the south doors so dark iron blades show razor edges
+  const coolFill = new THREE.Mesh(
+    new THREE.PlaneGeometry(18, 12),
+    new THREE.MeshBasicMaterial({ color: 0x8ea4be, side: THREE.DoubleSide })
+  );
+  coolFill.position.set(0, 5, 19);
+  coolFill.rotation.y = Math.PI;
+  envScene.add(coolFill);
+
+  const rt = pmrem.fromScene(envScene, 0.035);
+  pmrem.dispose();
+  return rt;
+}
+
+// ---------- High-Resolution Procedural Textures ----------
+
+function createMarbleFloorTextures() {
+  const s = 512;
+  const col = createCanvas(s, s);
+  const bump = createCanvas(s, s);
+  const rough = createCanvas(s, s);
+  const cCtx = col.getContext('2d');
+  const bCtx = bump.getContext('2d');
+  const rCtx = rough.getContext('2d');
+
+  cCtx.fillStyle = '#1d1612';
+  cCtx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#1e1e1e';
+  bCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = '#999999';
+  rCtx.fillRect(0, 0, s, s);
+
+  const n = 4;
+  const step = s / n;
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
       const dark = (r + c) % 2 === 0;
-      const base = dark ? 24 : 38;
       const x = c * step;
       const y = r * step;
-      ctx.fillStyle = `rgb(${base + 6}, ${base + 1}, ${base - 4})`;
-      ctx.fillRect(x + 3, y + 3, step - 6, step - 6);
+      const baseR = dark ? 44 : 84;
+      const baseG = dark ? 31 : 61;
+      const baseB = dark ? 24 : 44;
 
-      bCtx.fillStyle = dark ? '#9a9a9a' : '#bcbcbc';
-      bCtx.fillRect(x + 4, y + 4, step - 8, step - 8);
+      const g = cCtx.createLinearGradient(x, y, x + step, y + step);
+      g.addColorStop(0, `rgb(${baseR + 8},${baseG + 6},${baseB + 4})`);
+      g.addColorStop(1, `rgb(${baseR - 8},${baseG - 6},${baseB - 5})`);
+      cCtx.fillStyle = g;
+      cCtx.fillRect(x + 2, y + 2, step - 4, step - 4);
 
-      // Subtle stone grain & mineral veins
-      for (let i = 0; i < 42; i++) {
-        const gx = x + 4 + Math.random() * (step - 8);
-        const gy = y + 4 + Math.random() * (step - 8);
-        const a = 0.03 + Math.random() * 0.06;
-        ctx.fillStyle = Math.random() > 0.45 ? `rgba(210,175,130,${a})` : `rgba(0,0,0,${a * 1.6})`;
-        ctx.fillRect(gx, gy, 2 + Math.random() * 10, 1 + Math.random() * 3);
+      // Marble veining
+      for (let v = 0; v < 5; v++) {
+        cCtx.strokeStyle = dark ? 'rgba(210,168,118,0.11)' : 'rgba(248,224,186,0.16)';
+        cCtx.lineWidth = 0.8 + Math.random() * 1.6;
+        cCtx.beginPath();
+        let vx = x + 4;
+        let vy = y + Math.random() * step;
+        cCtx.moveTo(vx, vy);
+        for (let k = 0; k < 5; k++) {
+          vx += (step - 8) / 5;
+          vy += (Math.random() - 0.5) * 26;
+          cCtx.lineTo(vx, Math.max(y + 4, Math.min(y + step - 4, vy)));
+        }
+        cCtx.stroke();
       }
-      ctx.strokeStyle = 'rgba(200, 155, 90, 0.14)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(x + 6, y + Math.random() * step);
-      ctx.lineTo(x + step - 6, y + Math.random() * step);
-      ctx.stroke();
+
+      // Fine bronze grout edge
+      cCtx.strokeStyle = 'rgba(182, 138, 78, 0.22)';
+      cCtx.lineWidth = 1.5;
+      cCtx.strokeRect(x + 2, y + 2, step - 4, step - 4);
+
+      bCtx.fillStyle = '#cfcfcf';
+      bCtx.fillRect(x + 3, y + 3, step - 6, step - 6);
+
+      // Polished marble centers reflect warm torchlight
+      rCtx.fillStyle = dark ? '#585858' : '#404040';
+      rCtx.fillRect(x + 4, y + 4, step - 8, step - 8);
     }
   }
 
-  const map = new THREE.CanvasTexture(colCanvas);
+  const map = new THREE.CanvasTexture(col);
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(9, 12);
+  map.repeat.set(8, 12);
   map.colorSpace = THREE.SRGBColorSpace;
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  const bumpMap = new THREE.CanvasTexture(bump);
   bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(9, 12);
+  bumpMap.repeat.set(8, 12);
+
+  const roughnessMap = new THREE.CanvasTexture(rough);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(8, 12);
+
+  return { map, bumpMap, roughnessMap };
+}
+
+function createRedKeepStoneTextures() {
+  const s = 512;
+  const col = createCanvas(s, s);
+  const bump = createCanvas(s, s);
+  const ctx = col.getContext('2d');
+  const bCtx = bump.getContext('2d');
+
+  ctx.fillStyle = '#1b0f0c';
+  ctx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#141414';
+  bCtx.fillRect(0, 0, s, s);
+
+  const rows = 10;
+  const cols = 4;
+  const rh = s / rows;
+  const cw = s / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const off = r % 2 === 0 ? 0 : cw / 2;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * cw + off + 2.5;
+      const y = r * rh + 2.5;
+      const jitter = Math.floor((Math.random() - 0.5) * 20);
+      // Iconic King's Landing Red Keep warm terracotta-sandstone
+      const cr = Math.max(66, Math.min(138, 108 + jitter));
+      const cg = Math.max(36, Math.min(82, 58 + Math.floor(jitter * 0.6)));
+      const cb = Math.max(28, Math.min(64, 42 + Math.floor(jitter * 0.45)));
+
+      const bg = ctx.createLinearGradient(x, y, x, y + rh - 5);
+      bg.addColorStop(0, `rgb(${cr + 10},${cg + 6},${cb + 4})`);
+      bg.addColorStop(1, `rgb(${cr - 14},${cg - 10},${cb - 8})`);
+      ctx.fillStyle = bg;
+      ctx.fillRect(x, y, cw - 5, rh - 5);
+
+      // Subtle weathered pitting
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,215,170,0.06)' : 'rgba(0,0,0,0.12)';
+        ctx.fillRect(x + Math.random() * (cw - 8), y + Math.random() * (rh - 8), 4 + Math.random() * 14, 2 + Math.random() * 4);
+      }
+
+      const bv = 148 + Math.floor(Math.random() * 55);
+      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
+      bCtx.fillRect(x + 1, y + 1, cw - 7, rh - 7);
+    }
+  }
+
+  const map = new THREE.CanvasTexture(col);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 2);
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3, 2);
 
   return { map, bumpMap };
 }
 
-function createRedStoneTextures() {
-  const w = 512;
+function createLancetWindowTexture() {
+  const w = 256;
   const h = 512;
-  const colCanvas = createCanvas(w, h);
-  const bumpCanvas = createCanvas(w, h);
-  const ctx = colCanvas.getContext('2d');
-  const bCtx = bumpCanvas.getContext('2d');
+  const c = createCanvas(w, h);
+  const ctx = c.getContext('2d');
 
-  // Deep Red Keep mortar
-  ctx.fillStyle = '#1b110d';
+  ctx.clearRect(0, 0, w, h);
+
+  // Pointed Gothic lancet clipping path
+  ctx.beginPath();
+  ctx.moveTo(14, h - 8);
+  ctx.lineTo(14, 178);
+  ctx.quadraticCurveTo(14, 58, w / 2, 12);
+  ctx.quadraticCurveTo(w - 14, 58, w - 14, 178);
+  ctx.lineTo(w - 14, h - 8);
+  ctx.closePath();
+  ctx.save();
+  ctx.clip();
+
+  // Warm backlit stained-glass golden-to-crimson gradient
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#fff2c2');
+  grad.addColorStop(0.28, '#f6be62');
+  grad.addColorStop(0.66, '#d97a42');
+  grad.addColorStop(1, '#6e281d');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
-  bCtx.fillStyle = '#181818';
-  bCtx.fillRect(0, 0, w, h);
 
-  const rows = 8;
-  const cols = 4;
-  const rh = h / rows;
-  const cw = w / cols;
-
-  for (let r = 0; r < rows; r++) {
-    const offset = r % 2 === 0 ? 0 : cw / 2;
-    for (let c = -1; c <= cols; c++) {
-      const bx = c * cw + offset + 3;
-      const by = r * rh + 3;
-      const shade = Math.floor((Math.random() - 0.5) * 18);
-      // Warm weathered dark red-sandstone
-      const cr = Math.max(40, Math.min(115, 74 + shade));
-      const cg = Math.max(25, Math.min(72, 42 + Math.floor(shade * 0.6)));
-      const cb = Math.max(20, Math.min(58, 32 + Math.floor(shade * 0.45)));
-      ctx.fillStyle = `rgb(${cr}, ${cg}, ${cb})`;
-      ctx.fillRect(bx, by, cw - 6, rh - 6);
-
-      // Subtle bevel highlight top-left
-      ctx.fillStyle = 'rgba(230, 180, 125, 0.08)';
-      ctx.fillRect(bx, by, cw - 6, 3);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-      ctx.fillRect(bx, by + rh - 10, cw - 6, 4);
-
-      const bv = 140 + Math.floor(Math.random() * 55);
-      bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
-      bCtx.fillRect(bx + 1, by + 1, cw - 8, rh - 8);
-    }
+  // Subtle stained-glass diamond leaded lattice
+  ctx.strokeStyle = 'rgba(24, 14, 10, 0.72)';
+  ctx.lineWidth = 3;
+  for (let y = -w; y < h + w; y += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y + w);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w, y);
+    ctx.lineTo(0, y + w);
+    ctx.stroke();
   }
 
-  const map = new THREE.CanvasTexture(colCanvas);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(2.5, 2.5);
-  map.colorSpace = THREE.SRGBColorSpace;
+  // Twin vertical stone mullions + central trefoil medallion
+  ctx.strokeStyle = '#1b110d';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 10);
+  ctx.lineTo(w / 2, h);
+  ctx.stroke();
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(2.5, 2.5);
+  ctx.fillStyle = '#d43f35';
+  ctx.beginPath();
+  ctx.arc(w / 2, 146, 30, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1b110d';
+  ctx.lineWidth = 6;
+  ctx.stroke();
 
-  return { map, bumpMap };
+  ctx.fillStyle = '#ffe59c';
+  ctx.beginPath();
+  ctx.arc(w / 2, 146, 13, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Heavy arched iron outer frame
+  ctx.strokeStyle = '#241712';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(14, h - 8);
+  ctx.lineTo(14, 178);
+  ctx.quadraticCurveTo(14, 58, w / 2, 12);
+  ctx.quadraticCurveTo(w - 14, 58, w - 14, 178);
+  ctx.lineTo(w - 14, h - 8);
+  ctx.closePath();
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function createRoseWindowTexture() {
@@ -135,62 +304,58 @@ function createRoseWindowTexture() {
   const cx = s / 2;
   const cy = s / 2;
 
-  ctx.fillStyle = '#0c0806';
+  ctx.fillStyle = '#0e0806';
   ctx.fillRect(0, 0, s, s);
 
-  // Warm radiant stained glass core
-  const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 240);
-  grad.addColorStop(0, '#fff0b8');
-  grad.addColorStop(0.28, '#f0b65c');
-  grad.addColorStop(0.58, '#c6503a');
-  grad.addColorStop(0.84, '#6e1e1a');
-  grad.addColorStop(1, '#1a0b09');
+  const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 246);
+  grad.addColorStop(0, '#fff7d4');
+  grad.addColorStop(0.28, '#ffca6b');
+  grad.addColorStop(0.56, '#d95f3c');
+  grad.addColorStop(0.84, '#7d211b');
+  grad.addColorStop(1, '#1c0b08');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(cx, cy, 242, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 246, 0, Math.PI * 2);
   ctx.fill();
 
-  // Concentric ruby & gold stained-glass rings
-  const ringColors = ['#f6cf78', '#b83c30', '#e6a64e', '#84221d'];
-  [215, 168, 120, 72].forEach((r, idx) => {
-    ctx.strokeStyle = ringColors[idx % ringColors.length];
+  const rings = [220, 174, 124, 72];
+  const cols = ['#f8d47c', '#c83e32', '#f0af52', '#8f221b'];
+  rings.forEach((r, idx) => {
+    ctx.strokeStyle = cols[idx];
     ctx.lineWidth = 10;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.stroke();
-
-    ctx.strokeStyle = '#140c09';
+    ctx.strokeStyle = '#180d09';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
     ctx.stroke();
   });
 
-  // 7-pointed / 14-spoke dark iron leaded tracery
   const spokes = 14;
   for (let i = 0; i < spokes; i++) {
     const a = (i / spokes) * Math.PI * 2;
-    ctx.strokeStyle = '#140c09';
-    ctx.lineWidth = i % 2 === 0 ? 7 : 4.5;
+    ctx.strokeStyle = '#160c09';
+    ctx.lineWidth = i % 2 === 0 ? 7.5 : 4.5;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.lineTo(cx + Math.cos(a) * 246, cy + Math.sin(a) * 246);
     ctx.stroke();
 
-    // Glowing jewel petal inside outer band
     const pa = a + Math.PI / spokes;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 224, 140, 0.85)' : 'rgba(196, 62, 52, 0.85)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,232,152,0.9)' : 'rgba(206,62,48,0.88)';
     ctx.beginPath();
-    ctx.arc(cx + Math.cos(pa) * 190, cy + Math.sin(pa) * 190, 14, 0, Math.PI * 2);
+    ctx.arc(cx + Math.cos(pa) * 194, cy + Math.sin(pa) * 194, 15, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#140c09';
+    ctx.strokeStyle = '#180d09';
     ctx.lineWidth = 3;
     ctx.stroke();
   }
 
-  // Seven-pointed star medallion center
-  ctx.strokeStyle = '#1a100c';
-  ctx.lineWidth = 6;
+  // Seven-pointed star medallion
+  ctx.strokeStyle = '#1c100b';
+  ctx.lineWidth = 6.5;
   ctx.beginPath();
   for (let i = 0; i <= 7; i++) {
     const a = (i * 2 / 7) * Math.PI * 2 - Math.PI / 2;
@@ -212,60 +377,53 @@ function createBannerTexture() {
   const c = createCanvas(w, h);
   const ctx = c.getContext('2d');
 
-  // Deep woven crimson cloth gradient
+  // Swallowtail royal banner silhouette
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#6e1916');
-  grad.addColorStop(0.55, '#8c221d');
-  grad.addColorStop(1, '#4c100e');
+  grad.addColorStop(0, '#781b16');
+  grad.addColorStop(0.55, '#99241e');
+  grad.addColorStop(1, '#54110e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle fabric weave lines
-  ctx.strokeStyle = 'rgba(0,0,0,0.12)';
-  ctx.lineWidth = 1;
-  for (let y = 0; y < h; y += 6) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
+  // Subtle woven silk vertical sheen
+  const sheen = ctx.createLinearGradient(0, 0, w, 0);
+  sheen.addColorStop(0, 'rgba(0,0,0,0.22)');
+  sheen.addColorStop(0.35, 'rgba(255,210,160,0.08)');
+  sheen.addColorStop(0.65, 'rgba(0,0,0,0.1)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.26)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
 
-  // Ornate antique-gold border trim
-  ctx.strokeStyle = '#cfa052';
+  // Antique-gold embroidered frame
+  ctx.strokeStyle = '#d9a752';
   ctx.lineWidth = 10;
-  ctx.strokeRect(18, 16, w - 36, h - 58);
-  ctx.strokeStyle = 'rgba(235, 198, 126, 0.55)';
+  ctx.strokeRect(18, 16, w - 36, h - 54);
+  ctx.strokeStyle = 'rgba(246, 208, 132, 0.55)';
   ctx.lineWidth = 2.5;
-  ctx.strokeRect(30, 28, w - 60, h - 82);
+  ctx.strokeRect(30, 28, w - 60, h - 78);
 
-  // Stylized sovereign crown & crossed swords emblem
+  // Seven-pointed crown & flame medallion
   const cx = w / 2;
-  const cy = h * 0.44;
+  const cy = h * 0.43;
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.strokeStyle = '#e0b668';
-  ctx.fillStyle = '#c89648';
-  ctx.lineWidth = 6;
-
-  // Outer heraldic ring
+  ctx.strokeStyle = '#e8bd6d';
+  ctx.fillStyle = '#cf9c4a';
+  ctx.lineWidth = 5.5;
   ctx.beginPath();
   ctx.arc(0, 0, 62, 0, Math.PI * 2);
   ctx.stroke();
-
-  // Three-spire flame/crown crest
   ctx.beginPath();
-  ctx.moveTo(-40, 22);
-  ctx.lineTo(-46, -24);
+  ctx.moveTo(-40, 24);
+  ctx.lineTo(-48, -22);
   ctx.lineTo(-18, -2);
-  ctx.lineTo(0, -44);
+  ctx.lineTo(0, -46);
   ctx.lineTo(18, -2);
-  ctx.lineTo(46, -24);
-  ctx.lineTo(40, 22);
+  ctx.lineTo(48, -22);
+  ctx.lineTo(40, 24);
   ctx.closePath();
   ctx.fill();
-
-  // Base bar
-  ctx.fillRect(-44, 28, 88, 10);
+  ctx.fillRect(-44, 30, 88, 9);
   ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
@@ -279,26 +437,23 @@ function createCarpetTexture() {
   const c = createCanvas(w, h);
   const ctx = c.getContext('2d');
 
-  ctx.fillStyle = '#5c1714';
+  ctx.fillStyle = '#681915';
   ctx.fillRect(0, 0, w, h);
-
-  // Gold woven runner trim borders
-  ctx.fillStyle = '#c89648';
+  ctx.fillStyle = '#d4a04e';
   ctx.fillRect(10, 0, 12, h);
   ctx.fillRect(w - 22, 0, 12, h);
-  ctx.fillStyle = '#8b241f';
+  ctx.fillStyle = '#992720';
   ctx.fillRect(28, 0, 6, h);
   ctx.fillRect(w - 34, 0, 6, h);
 
-  // Repeating subtle diamond damask motif down center
-  ctx.strokeStyle = 'rgba(218, 172, 92, 0.25)';
+  ctx.strokeStyle = 'rgba(232, 184, 102, 0.28)';
   ctx.lineWidth = 3;
   for (let y = -64; y < h + 64; y += 96) {
     ctx.beginPath();
     ctx.moveTo(w / 2, y);
-    ctx.lineTo(w / 2 + 52, y + 48);
+    ctx.lineTo(w / 2 + 54, y + 48);
     ctx.lineTo(w / 2, y + 96);
-    ctx.lineTo(w / 2 - 52, y + 48);
+    ctx.lineTo(w / 2 - 54, y + 48);
     ctx.closePath();
     ctx.stroke();
   }
@@ -306,7 +461,42 @@ function createCarpetTexture() {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 5);
+  tex.repeat.set(1, 7);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createFlameSpriteTexture() {
+  const s = 128;
+  const c = createCanvas(s, s);
+  const ctx = c.getContext('2d');
+
+  // Soft teardrop radial flame (no hard plastic cone edges!)
+  const g = ctx.createRadialGradient(s / 2, s * 0.66, 4, s / 2, s * 0.56, 56);
+  g.addColorStop(0, 'rgba(255, 252, 214, 1)');
+  g.addColorStop(0.28, 'rgba(255, 198, 72, 0.94)');
+  g.addColorStop(0.58, 'rgba(232, 92, 26, 0.55)');
+  g.addColorStop(0.84, 'rgba(130, 26, 12, 0.16)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLightPoolTexture() {
+  const s = 256;
+  const c = createCanvas(s, s);
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(s / 2, s / 2, 10, s / 2, s / 2, 122);
+  g.addColorStop(0, 'rgba(255, 206, 118, 0.42)');
+  g.addColorStop(0.52, 'rgba(235, 160, 74, 0.18)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -316,681 +506,725 @@ function createGodRayTexture() {
   const h = 512;
   const c = createCanvas(w, h);
   const ctx = c.getContext('2d');
-
   const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, 'rgba(255, 206, 128, 0.34)');
-  g.addColorStop(0.55, 'rgba(235, 168, 86, 0.14)');
-  g.addColorStop(1, 'rgba(210, 120, 50, 0.0)');
+  g.addColorStop(0, 'rgba(255, 214, 138, 0.30)');
+  g.addColorStop(0.55, 'rgba(238, 174, 86, 0.12)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
-
-  // Soft lateral fade
   ctx.globalCompositeOperation = 'destination-in';
-  const hGrad = ctx.createLinearGradient(0, 0, w, 0);
-  hGrad.addColorStop(0, 'rgba(255,255,255,0)');
-  hGrad.addColorStop(0.32, 'rgba(255,255,255,1)');
-  hGrad.addColorStop(0.68, 'rgba(255,255,255,1)');
-  hGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = hGrad;
+  const hg = ctx.createLinearGradient(0, 0, w, 0);
+  hg.addColorStop(0, 'rgba(255,255,255,0)');
+  hg.addColorStop(0.35, 'rgba(255,255,255,1)');
+  hg.addColorStop(0.65, 'rgba(255,255,255,1)');
+  hg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hg;
   ctx.fillRect(0, 0, w, h);
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-// ---------- Forged Iron Throne (180+ Instanced Swords) ----------
+// ---------- Sculpted HBO-Accurate Iron Throne (Curved Blade Shell, NO Black Box!) ----------
 
-function buildIronThrone(disposables) {
+function buildAuthenticIronThrone(disposables) {
   const group = new THREE.Group();
 
-  const forgedSteel = new THREE.MeshStandardMaterial({
-    color: 0x625a55,
+  const polishedSteel = new THREE.MeshStandardMaterial({
+    color: 0x7c746e,
+    metalness: 0.92,
+    roughness: 0.24,
+    envMapIntensity: 1.55,
+  });
+  const smokedSteel = new THREE.MeshStandardMaterial({
+    color: 0x4b433e,
     metalness: 0.88,
-    roughness: 0.22,
-  });
-  const darkIron = new THREE.MeshStandardMaterial({
-    color: 0x302926,
-    metalness: 0.84,
     roughness: 0.36,
+    envMapIntensity: 1.25,
   });
-  const goldTrim = new THREE.MeshStandardMaterial({
-    color: 0xdca858,
-    metalness: 0.85,
-    roughness: 0.28,
+  const bronzeHilt = new THREE.MeshStandardMaterial({
+    color: 0xc9964e,
+    metalness: 0.88,
+    roughness: 0.3,
+    envMapIntensity: 1.4,
   });
-  disposables.push(forgedSteel, darkIron, goldTrim);
+  const seatVelvet = new THREE.MeshStandardMaterial({
+    color: 0x3b2a25,
+    metalness: 0.72,
+    roughness: 0.52,
+  });
+  disposables.push(polishedSteel, smokedSteel, bronzeHilt, seatVelvet);
 
-  // Core sculpted iron melted mass (seat, backrest anchor, side bolsters)
-  const coreBase = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.95, 1.9), darkIron);
-  coreBase.position.set(0, 0.47, -0.05);
-  group.add(coreBase);
+  // Curved sculpted seat & apron (no harsh cube!)
+  const seatGeo = new THREE.CylinderGeometry(1.05, 1.28, 0.78, 10);
+  seatGeo.scale(1.12, 1, 0.9);
+  const seat = new THREE.Mesh(seatGeo, seatVelvet);
+  seat.position.set(0, 0.52, 0.16);
+  group.add(seat);
 
-  const seatBlock = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.05, 1.35), darkIron);
-  seatBlock.position.set(0, 1.15, 0.12);
-  group.add(seatBlock);
+  const cushionGeo = new THREE.CylinderGeometry(0.95, 1.0, 0.2, 10);
+  cushionGeo.scale(1.06, 1, 0.82);
+  const cushion = new THREE.Mesh(cushionGeo, smokedSteel);
+  cushion.position.set(0, 0.94, 0.12);
+  group.add(cushion);
 
-  const backCore = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.55, 3.8, 7), darkIron);
-  backCore.scale.set(1.18, 1, 0.48);
-  backCore.position.set(0, 2.5, -0.58);
-  group.add(backCore);
-
-  // Armrest forged slabs
+  // Sweeping concave curved armrest bolsters wrapping around the sides
   for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 1.5), forgedSteel);
-    arm.position.set(side * 0.96, 1.55, 0.22);
-    arm.rotation.z = side * -0.14;
-    group.add(arm);
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 1.12, 1.55, -0.58),
+      new THREE.Vector3(side * 1.28, 1.48, 0.12),
+      new THREE.Vector3(side * 1.12, 1.32, 0.72),
+      new THREE.Vector3(side * 0.96, 0.88, 0.95),
+    ]);
+    const armGeo = new THREE.TubeGeometry(armCurve, 18, 0.24, 8, false);
+    disposables.push(armGeo);
+    group.add(new THREE.Mesh(armGeo, smokedSteel));
   }
 
-  // Sweeping fused-sword crown & body using InstancedMesh (blades + crossguards + pommels)
-  const bladeGeo = new THREE.ConeGeometry(0.085, 1.0, 4);
-  const guardGeo = new THREE.BoxGeometry(0.32, 0.055, 0.085);
-  const hiltGeo = new THREE.CylinderGeometry(0.032, 0.038, 0.36, 6);
-  disposables.push(bladeGeo, guardGeo, hiltGeo);
+  // Tapered double-edged broadsword geometry (flat diamond blade, NOT a toothpick!)
+  const bladeShape = new THREE.Shape();
+  bladeShape.moveTo(-0.11, 0);
+  bladeShape.lineTo(0.11, 0);
+  bladeShape.lineTo(0.06, 0.78);
+  bladeShape.lineTo(0, 1.0);
+  bladeShape.lineTo(-0.06, 0.78);
+  bladeShape.closePath();
 
-  const swordTransforms = [];
-  const seeded = (seed) => {
+  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+    depth: 0.032,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.01,
+    bevelSegments: 1,
+  });
+  bladeGeo.center();
+  bladeGeo.translate(0, 0.5, 0);
+
+  const guardGeo = new THREE.BoxGeometry(0.42, 0.055, 0.085);
+  const gripGeo = new THREE.CylinderGeometry(0.035, 0.042, 0.36, 7);
+  const pommelGeo = new THREE.SphereGeometry(0.058, 8, 8);
+  disposables.push(bladeGeo, guardGeo, gripGeo, pommelGeo);
+
+  const swords = [];
+  const rand = (seed) => {
     const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
     return x - Math.floor(x);
   };
 
-  // Layer 1: Towering dramatic jagged fan of backrest swords (96 swords)
-  for (let i = 0; i < 96; i++) {
-    const u = seeded(i + 1) * 2 - 1; // -1..1
-    const v = seeded(i + 101);
-    const layer = i % 3;
-    const x = u * (1.15 + v * 1.15 + layer * 0.14);
-    const crownProfile = 1 - Math.abs(u) * 0.56;
-    const height = 2.6 + crownProfile * 3.9 + seeded(i + 201) * 1.35;
-    const y = 1.45 + v * 1.65 + height * 0.42;
-    const z = -0.78 - layer * 0.22 + Math.abs(u) * 0.34 + (seeded(i + 301) - 0.5) * 0.22;
-    swordTransforms.push({
-      pos: new THREE.Vector3(x, y, z),
+  // Layer 1: Iconic dense concave overlapping FAN of forged swords forming the solid curved backrest (72 broad blades)
+  for (let i = 0; i < 72; i++) {
+    const ring = i < 38 ? 0 : 1;
+    const idx = ring === 0 ? i : i - 38;
+    const total = ring === 0 ? 38 : 34;
+    const u = (idx / (total - 1)) * 2 - 1; // -1 .. +1
+    const absU = Math.abs(u);
+
+    // Concave crescent wrapping cleanly behind the sitter
+    const angle = u * 1.18;
+    const r = ring === 0 ? 1.18 : 1.38;
+    const x = Math.sin(angle) * r * 1.18;
+    const z = -Math.cos(angle) * r * 0.68 - 0.12;
+
+    // Dramatic soaring asymmetrical crown silhouette matching HBO Red Keep Throne
+    const height = (ring === 0 ? 3.9 : 4.6) * (1 - absU * 0.48) + 0.9 + rand(i + 10) * 0.85;
+    swords.push({
+      pos: new THREE.Vector3(x, 0.55 + absU * 0.15, z),
       rot: new THREE.Euler(
-        -0.16 + (seeded(i + 401) - 0.5) * 0.28,
-        (seeded(i + 501) - 0.5) * 0.65,
-        -u * (0.48 + v * 0.25) + (seeded(i + 601) - 0.5) * 0.22
+        -0.16 - ring * 0.08 + (rand(i + 20) - 0.5) * 0.08,
+        angle * 0.85,
+        -u * (0.48 + ring * 0.14) + (rand(i + 30) - 0.5) * 0.1
       ),
-      scale: new THREE.Vector3(0.95 + seeded(i + 701) * 0.6, height, 0.46 + seeded(i + 801) * 0.35),
-      guardOffset: -height * 0.42,
+      scale: new THREE.Vector3(1.12 + rand(i + 40) * 0.45, height, 1.0),
+      hiltPos: 0.0,
     });
   }
 
-  // Layer 2: Thick wing shoulders & jagged spiked armrests (48 swords)
-  for (let i = 0; i < 48; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const t = Math.floor(i / 2) / 24;
-    const x = side * (0.88 + t * 0.92 + seeded(i + 901) * 0.28);
-    const height = 1.8 + (1 - t) * 2.1 + seeded(i + 1001) * 0.7;
-    const y = 1.2 + height * 0.28 + (seeded(i + 1101) - 0.5) * 0.55;
-    const z = 0.58 - t * 1.25;
-    swordTransforms.push({
-      pos: new THREE.Vector3(x, y, z),
-      rot: new THREE.Euler(
-        0.52 + (seeded(i + 1201) - 0.5) * 0.45,
-        side * (0.55 + t * 0.4),
-        side * -(0.38 + t * 0.35)
-      ),
-      scale: new THREE.Vector3(0.9 + seeded(i + 1301) * 0.45, height, 0.45),
-      guardOffset: -height * 0.38,
-    });
-  }
-
-  // Layer 3: Melted sword cascade spilling across the foot & steps of the Throne (44 swords)
+  // Layer 2: Swept forward molten blade shoulders & razor armrests (44 blades)
   for (let i = 0; i < 44; i++) {
-    const u = seeded(i + 1501) * 2 - 1;
-    const x = u * 1.95;
-    const spreadZ = 0.85 + seeded(i + 1601) * 1.55;
-    const height = 1.5 + seeded(i + 1701) * 1.4;
-    const y = 0.22 + (1 - spreadZ / 2.6) * 0.72;
-    swordTransforms.push({
-      pos: new THREE.Vector3(x, y, spreadZ),
+    const side = i % 2 === 0 ? -1 : 1;
+    const t = Math.floor(i / 2) / 22;
+    const x = side * (1.06 + t * 0.62 + (rand(i + 100) - 0.5) * 0.18);
+    const z = 0.88 - t * 1.55;
+    const h = 1.9 + t * 1.45 + rand(i + 110) * 0.55;
+    swords.push({
+      pos: new THREE.Vector3(x, 0.58 + t * 0.4, z),
       rot: new THREE.Euler(
-        1.18 + (seeded(i + 1801) - 0.5) * 0.45,
-        (seeded(i + 1901) - 0.5) * 1.1,
-        (seeded(i + 2001) - 0.5) * 0.75
+        0.72 - t * 0.52 + (rand(i + 120) - 0.5) * 0.18,
+        side * (0.55 - t * 0.35),
+        side * -(0.35 + t * 0.25)
       ),
-      scale: new THREE.Vector3(0.9 + seeded(i + 2101) * 0.5, height, 0.42),
-      guardOffset: -height * 0.35,
+      scale: new THREE.Vector3(0.95 + rand(i + 130) * 0.35, h, 0.95),
+      hiltPos: 0.0,
     });
   }
 
-  const count = swordTransforms.length;
-  const bladesInst = new THREE.InstancedMesh(bladeGeo, forgedSteel, count);
-  const guardsInst = new THREE.InstancedMesh(guardGeo, darkIron, count);
-  const hiltsInst = new THREE.InstancedMesh(hiltGeo, goldTrim, count);
+  // Layer 3: Sculpted horizontal forged sword hilt band across the molten seat base (36 blades)
+  for (let i = 0; i < 36; i++) {
+    const u = (i / 35) * 2 - 1;
+    const angle = u * 1.1;
+    const x = Math.sin(angle) * 1.55;
+    const z = Math.cos(angle) * 0.95 + 0.3;
+    const h = 1.2 + rand(i + 200) * 0.9;
+    swords.push({
+      pos: new THREE.Vector3(x, 0.18, z),
+      rot: new THREE.Euler(1.18 + (rand(i + 210) - 0.5) * 0.22, angle, (rand(i + 220) - 0.5) * 0.3),
+      scale: new THREE.Vector3(0.95, h, 0.95),
+      hiltPos: 0.0,
+    });
+  }
 
-  const dummy = new THREE.Object3D();
-  const guardPos = new THREE.Vector3();
+  const count = swords.length;
+  const blades = new THREE.InstancedMesh(bladeGeo, polishedSteel, count);
+  const guards = new THREE.InstancedMesh(guardGeo, smokedSteel, count);
+  const grips = new THREE.InstancedMesh(gripGeo, smokedSteel, count);
+  const pommels = new THREE.InstancedMesh(pommelGeo, bronzeHilt, count);
+
+  const d = new THREE.Object3D();
   const q = new THREE.Quaternion();
+  const tmp = new THREE.Vector3();
 
-  swordTransforms.forEach((st, i) => {
-    dummy.position.copy(st.pos);
-    dummy.rotation.copy(st.rot);
-    dummy.scale.copy(st.scale);
-    dummy.updateMatrix();
-    bladesInst.setMatrixAt(i, dummy.matrix);
+  swords.forEach((sw, i) => {
+    d.position.copy(sw.pos);
+    d.rotation.copy(sw.rot);
+    d.scale.copy(sw.scale);
+    d.updateMatrix();
+    blades.setMatrixAt(i, d.matrix);
 
-    q.setFromEuler(st.rot);
-    guardPos.set(0, st.guardOffset, 0).applyQuaternion(q).add(st.pos);
-    dummy.position.copy(guardPos);
-    dummy.rotation.copy(st.rot);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    guardsInst.setMatrixAt(i, dummy.matrix);
+    q.setFromEuler(sw.rot);
+    d.scale.set(1, 1, 1);
 
-    guardPos.set(0, st.guardOffset - 0.18, 0).applyQuaternion(q).add(st.pos);
-    dummy.position.copy(guardPos);
-    dummy.updateMatrix();
-    hiltsInst.setMatrixAt(i, dummy.matrix);
+    tmp.set(0, -0.02, 0).applyQuaternion(q).add(sw.pos);
+    d.position.copy(tmp);
+    d.rotation.copy(sw.rot);
+    d.updateMatrix();
+    guards.setMatrixAt(i, d.matrix);
+
+    tmp.set(0, -0.21, 0).applyQuaternion(q).add(sw.pos);
+    d.position.copy(tmp);
+    d.updateMatrix();
+    grips.setMatrixAt(i, d.matrix);
+
+    tmp.set(0, -0.4, 0).applyQuaternion(q).add(sw.pos);
+    d.position.copy(tmp);
+    d.updateMatrix();
+    pommels.setMatrixAt(i, d.matrix);
   });
 
-  bladesInst.instanceMatrix.needsUpdate = true;
-  guardsInst.instanceMatrix.needsUpdate = true;
-  hiltsInst.instanceMatrix.needsUpdate = true;
-  group.add(bladesInst, guardsInst, hiltsInst);
+  blades.instanceMatrix.needsUpdate = true;
+  guards.instanceMatrix.needsUpdate = true;
+  grips.instanceMatrix.needsUpdate = true;
+  pommels.instanceMatrix.needsUpdate = true;
+  group.add(blades, guards, grips, pommels);
 
   return group;
 }
 
-// ---------- Ornate Column + Capital ----------
+// ---------- Ornate Open-Cage Brazier with Soft Layered Flame Sprites ----------
 
-function buildColumn(x, z, height, stoneMat, darkMat, goldMat, baseGeo, shaftGeo, capGeo, ringGeo) {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-
-  const base = new THREE.Mesh(baseGeo, darkMat);
-  base.position.y = 0.65;
-  g.add(base);
-
-  const shaft = new THREE.Mesh(shaftGeo, stoneMat);
-  shaft.position.y = height / 2 + 0.3;
-  g.add(shaft);
-
-  const collar = new THREE.Mesh(ringGeo, goldMat);
-  collar.position.y = height - 0.7;
-  g.add(collar);
-
-  const cap = new THREE.Mesh(capGeo, darkMat);
-  cap.position.y = height + 0.1;
-  g.add(cap);
-
-  return g;
-}
-
-// ---------- Cast-Iron Tripod Brazier with Flame ----------
-
-function buildBrazier(x, y, z, ironMat, flameMat, coreMat, disposables) {
+function buildIronBrazier(x, y, z, ironMat, bronzeMat, flameTex, disposables) {
   const g = new THREE.Group();
   g.position.set(x, y, z);
 
-  // Pedestal base
-  const pedGeo = new THREE.CylinderGeometry(0.28, 0.52, 1.45, 6);
-  const bowlGeo = new THREE.CylinderGeometry(0.62, 0.32, 0.42, 8);
-  const emberGeo = new THREE.CylinderGeometry(0.5, 0.4, 0.14, 8);
-  const flameOuterGeo = new THREE.ConeGeometry(0.42, 1.15, 7);
-  const flameCoreGeo = new THREE.ConeGeometry(0.24, 0.75, 6);
-  disposables.push(pedGeo, bowlGeo, emberGeo, flameOuterGeo, flameCoreGeo);
+  // Heavy octagonal plinth + fluted pedestal + ribbed iron fire basket
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.28, 8), ironMat);
+  plinth.position.y = 0.14;
+  g.add(plinth);
 
-  const ped = new THREE.Mesh(pedGeo, ironMat);
-  ped.position.y = 0.72;
-  g.add(ped);
+  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.34, 1.35, 8), ironMat);
+  leg.position.y = 0.94;
+  g.add(leg);
 
-  const bowl = new THREE.Mesh(bowlGeo, ironMat);
-  bowl.position.y = 1.56;
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 6, 12), bronzeMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.y = 1.62;
+  g.add(collar);
+
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.32, 0.42, 8), ironMat);
+  bowl.position.y = 1.8;
   g.add(bowl);
 
-  const embers = new THREE.Mesh(emberGeo, new THREE.MeshBasicMaterial({ color: 0xff6e2a }));
-  embers.position.y = 1.76;
-  g.add(embers);
+  // Glowing ember bed
+  const coalMat = new THREE.MeshBasicMaterial({ color: 0xff5a1f });
+  disposables.push(coalMat);
+  const coals = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.4, 0.12, 8), coalMat);
+  coals.position.y = 2.02;
+  g.add(coals);
 
-  const flameOuter = new THREE.Mesh(flameOuterGeo, flameMat);
-  flameOuter.position.y = 2.3;
-  g.add(flameOuter);
+  // Soft additive flame billboard sprites (replaces ugly orange cones!)
+  const sprites = [];
+  for (let i = 0; i < 3; i++) {
+    const sMat = new THREE.SpriteMaterial({
+      map: flameTex,
+      color: i === 0 ? 0xffe49c : i === 1 ? 0xff9834 : 0xe84d1a,
+      transparent: true,
+      opacity: i === 0 ? 0.95 : 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    disposables.push(sMat);
+    const sp = new THREE.Sprite(sMat);
+    sp.position.set((i - 1) * 0.1, 2.52 + i * 0.18, (i === 1 ? 0.05 : -0.04));
+    const baseS = i === 0 ? 1.05 : i === 1 ? 1.5 : 1.75;
+    sp.scale.set(baseS * 0.85, baseS * 1.35, 1);
+    g.add(sp);
+    sprites.push({ sprite: sp, baseS, offset: i * 1.3 });
+  }
 
-  const flameCore = new THREE.Mesh(flameCoreGeo, coreMat);
-  flameCore.position.y = 2.15;
-  g.add(flameCore);
-
-  return { group: g, flameOuter, flameCore, basePos: new THREE.Vector3(x, y + 2.35, z) };
+  return { group: g, sprites, basePos: new THREE.Vector3(x, y + 2.75, z) };
 }
 
-// ---------- Main Exported Great Hall Builder ----------
+// ---------- Main Exported Red Keep Great Hall ----------
 
 export function buildRedKeepHall(scene, domains, domainFilter) {
   const disposables = [];
   const textures = [];
 
-  const floorTex = createFlagstoneTextures();
-  const wallTex = createRedStoneTextures();
+  const floorTex = createMarbleFloorTextures();
+  const wallTex = createRedKeepStoneTextures();
+  const lancetTex = createLancetWindowTexture();
   const roseTex = createRoseWindowTexture();
   const bannerTex = createBannerTexture();
   const carpetTex = createCarpetTexture();
+  const flameTex = createFlameSpriteTexture();
+  const lightPoolTex = createLightPoolTexture();
   const rayTex = createGodRayTexture();
-  textures.push(floorTex.map, floorTex.bumpMap, wallTex.map, wallTex.bumpMap, roseTex, bannerTex, carpetTex, rayTex);
+  textures.push(
+    floorTex.map, floorTex.bumpMap, floorTex.roughnessMap,
+    wallTex.map, wallTex.bumpMap,
+    lancetTex, roseTex, bannerTex, carpetTex,
+    flameTex, lightPoolTex, rayTex
+  );
 
   // Materials
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorTex.map,
     bumpMap: floorTex.bumpMap,
-    bumpScale: 0.08,
-    roughness: 0.56,
-    metalness: 0.22,
+    bumpScale: 0.06,
+    roughnessMap: floorTex.roughnessMap,
+    roughness: 0.72,
+    metalness: 0.18,
   });
   const wallMat = new THREE.MeshStandardMaterial({
     map: wallTex.map,
     bumpMap: wallTex.bumpMap,
-    bumpScale: 0.14,
+    bumpScale: 0.16,
     roughness: 0.88,
-    metalness: 0.08,
+    metalness: 0.06,
+  });
+  const pierMat = new THREE.MeshStandardMaterial({
+    color: 0x5c362a,
+    bumpMap: wallTex.bumpMap,
+    bumpScale: 0.14,
+    roughness: 0.82,
+    metalness: 0.12,
   });
   const daisMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2722,
+    color: 0x3d251d,
     bumpMap: wallTex.bumpMap,
-    bumpScale: 0.1,
-    roughness: 0.72,
-    metalness: 0.2,
+    bumpScale: 0.14,
+    roughness: 0.82,
+    metalness: 0.08,
   });
   const darkStoneMat = new THREE.MeshStandardMaterial({
-    color: 0x241916,
-    roughness: 0.84,
-    metalness: 0.18,
+    color: 0x2d1c16,
+    roughness: 0.85,
+    metalness: 0.14,
   });
   const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xc89a54,
-    metalness: 0.82,
-    roughness: 0.34,
+    color: 0xd6a250,
+    metalness: 0.88,
+    roughness: 0.28,
   });
   const ironMat = new THREE.MeshStandardMaterial({
-    color: 0x1e1918,
-    metalness: 0.82,
-    roughness: 0.45,
+    color: 0x26201e,
+    metalness: 0.86,
+    roughness: 0.36,
   });
   const bannerMat = new THREE.MeshStandardMaterial({
     map: bannerTex,
-    roughness: 0.86,
-    metalness: 0.08,
+    roughness: 0.84,
+    metalness: 0.06,
     side: THREE.DoubleSide,
   });
   const carpetMat = new THREE.MeshStandardMaterial({
     map: carpetTex,
-    roughness: 0.92,
+    roughness: 0.9,
     metalness: 0.04,
   });
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: 0xff8c36,
-    transparent: true,
-    opacity: 0.82,
-    depthWrite: false,
-  });
-  const flameCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xffe49a,
-    transparent: true,
-    opacity: 0.95,
-    depthWrite: false,
-  });
   const lancetMat = new THREE.MeshBasicMaterial({
-    color: 0xf4bd6e,
+    map: lancetTex,
     transparent: true,
-    opacity: 0.62,
+    side: THREE.DoubleSide,
   });
   const rayMat = new THREE.MeshBasicMaterial({
     map: rayTex,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.26,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  disposables.push(floorMat, wallMat, daisMat, darkStoneMat, goldMat, ironMat, bannerMat, carpetMat, flameMat, flameCoreMat, lancetMat, rayMat);
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: lightPoolTex,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  disposables.push(floorMat, wallMat, pierMat, daisMat, darkStoneMat, goldMat, ironMat, bannerMat, carpetMat, lancetMat, rayMat, poolMat);
 
-  // ===== 1. Grand Flagstone Floor & Royal Crimson Carpet Runner =====
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(48, 66), floorMat);
+  // ===== 1. Grand Checkered Marble Floor & Full-Length Crimson Carpet Runner =====
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(46, 56), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(0, -0.02, 0);
   scene.add(floor);
 
-  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 26), carpetMat);
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 34), carpetMat);
   carpet.rotation.x = -Math.PI / 2;
-  carpet.position.set(0, 0.025, 16.5);
+  carpet.position.set(0, 0.02, 7.6);
   scene.add(carpet);
 
-  // Subtle antique-bronze concentric sanctum rings around the Iron Throne
-  for (const [r, op] of [[5.2, 0.38], [8.8, 0.22], [12.6, 0.14]]) {
+  // Subtle bronze sanctum rings etched into the floor in front of the Throne
+  for (const [r, op] of [[5.6, 0.3], [9.2, 0.16], [12.8, 0.1]]) {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(r - 0.04, r + 0.04, 96),
-      new THREE.MeshBasicMaterial({ color: 0xc89b5a, transparent: true, opacity: op, side: THREE.DoubleSide })
+      new THREE.RingGeometry(r - 0.035, r + 0.035, 96),
+      new THREE.MeshBasicMaterial({ color: 0xd09e54, transparent: true, opacity: op, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
+    ring.position.set(0, 0.03, -1.5);
     scene.add(ring);
   }
 
-  // ===== 2. Sweeping Multi-Tier Red Keep Dais & Iron Throne =====
+  // ===== 2. Faithful North-End Raised Red Keep Dais & Broad Staircase =====
+  const throneZ = -15.4;
   const daisGroup = new THREE.Group();
-  const tierData = [
-    { rTop: 4.5, rBot: 4.95, h: 0.42, y: 0.21 },
-    { rTop: 3.45, rBot: 3.85, h: 0.46, y: 0.65 },
-    { rTop: 2.5, rBot: 2.85, h: 0.48, y: 1.12 },
-  ];
-  tierData.forEach((td) => {
-    const step = new THREE.Mesh(new THREE.CylinderGeometry(td.rTop, td.rBot, td.h, 8), daisMat);
-    step.position.y = td.y;
-    step.rotation.y = Math.PI / 8;
-    daisGroup.add(step);
+  daisGroup.position.set(0, 0, throneZ);
 
-    // Gilded bronze trim band encircling each tier
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(td.rTop + 0.02, 0.045, 6, 8), goldMat);
-    trim.rotation.x = Math.PI / 2;
-    trim.rotation.z = Math.PI / 8;
-    trim.position.y = td.y + td.h / 2 - 0.02;
-    daisGroup.add(trim);
-  });
+  // Sweeping wide lower Red Keep platform against the North apse
+  const basePlat = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.85, 9.6), daisMat);
+  basePlat.position.set(0, 0.42, 0.4);
+  daisGroup.add(basePlat);
+  const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.14, 9.9), goldMat);
+  baseTrim.position.set(0, 0.84, 0.4);
+  daisGroup.add(baseTrim);
 
-  // Grand front stone staircase leading up the royal carpet to the Iron Throne
-  for (let i = 0; i < 6; i++) {
-    const sw = 3.4 - i * 0.14;
-    const stair = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.22, 0.65), daisMat);
-    stair.position.set(0, 0.11 + i * 0.21, 5.25 - i * 0.52);
+  // Upper sovereign dais
+  const upperPlat = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.35, 6.2), daisMat);
+  upperPlat.position.set(0, 1.52, -0.8);
+  daisGroup.add(upperPlat);
+  const upperTrim = new THREE.Mesh(new THREE.BoxGeometry(9.1, 0.12, 6.45), goldMat);
+  upperTrim.position.set(0, 2.2, -0.8);
+  daisGroup.add(upperTrim);
+
+  // Monumental 10-step central sandstone staircase rising from the crimson carpet
+  for (let i = 0; i < 10; i++) {
+    const sw = i < 4 ? 5.8 : 4.6;
+    const stair = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.24, 0.65), daisMat);
+    stair.position.set(0, 0.12 + i * 0.22, 6.4 - i * 0.56);
     daisGroup.add(stair);
   }
-  const carpetStair = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.6), carpetMat);
+  const carpetStair = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 6.4), carpetMat);
   carpetStair.rotation.x = -Math.PI / 2 + 0.37;
-  carpetStair.position.set(0, 0.72, 3.9);
+  carpetStair.position.set(0, 1.15, 3.8);
   daisGroup.add(carpetStair);
+
+  // Flanking carved stone staircase balustrades
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.5, 5.8), pierMat);
+    rail.position.set(side * 2.95, 1.18, 3.9);
+    rail.rotation.x = 0.32;
+    daisGroup.add(rail);
+
+    const newel = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.4, 1.15), pierMat);
+    newel.position.set(side * 3.15, 1.2, 6.8);
+    daisGroup.add(newel);
+    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), goldMat);
+    finial.position.set(side * 3.15, 2.65, 6.8);
+    daisGroup.add(finial);
+  }
 
   scene.add(daisGroup);
 
-  const throne = buildIronThrone(disposables);
-  throne.position.set(0, 1.36, -0.35);
+  // Authentic Sculpted Overlapping-Blade Iron Throne at the apex!
+  const throne = buildAuthenticIronThrone(disposables);
+  throne.position.set(0, 2.24, throneZ - 1.25);
   scene.add(throne);
 
-  // ===== 3. Towering Nave Columns, Pointed Gothic Arches & Upper Galleries =====
-  const colZ = [-18, -10.5, -3, 4.5, 12, 19.5];
-  const colX = 16.2;
-  const colH = 14.5;
-
-  const baseGeo = new THREE.CylinderGeometry(1.05, 1.3, 1.3, 8);
-  const shaftGeo = new THREE.CylinderGeometry(0.76, 0.9, colH, 12);
-  const capGeo = new THREE.CylinderGeometry(1.32, 0.85, 0.9, 8);
-  const ringGeo = new THREE.TorusGeometry(0.86, 0.09, 6, 16);
-  ringGeo.rotateX(Math.PI / 2);
-  disposables.push(baseGeo, shaftGeo, capGeo, ringGeo);
-
+  // ===== 3. Towering Clustered Gothic Piers, Vault Ribs, Windows & Light Pools =====
+  const colZ = [-18.5, -10.5, -2.5, 5.5, 13.5, 20.5];
+  const colX = 15.8;
+  const colH = 15.0;
   const banners = [];
+
   colZ.forEach((z, idx) => {
     for (const side of [-1, 1]) {
-      const col = buildColumn(side * colX, z, colH, wallMat, darkStoneMat, goldMat, baseGeo, shaftGeo, capGeo, ringGeo);
-      scene.add(col);
+      const pier = new THREE.Group();
+      pier.position.set(side * colX, 0, z);
+
+      // Massive square plinth + clustered shaft + carved capital
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 2.6), darkStoneMat);
+      base.position.y = 0.7;
+      pier.add(base);
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(1.75, colH, 1.75), pierMat);
+      core.position.y = colH / 2 + 0.5;
+      pier.add(core);
+
+      // 4 attached colonnettes giving authentic cathedral depth
+      for (const [ox, oz] of [[-0.85, 0], [0.85, 0], [0, -0.85], [0, 0.85]]) {
+        const sub = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, colH, 10), darkStoneMat);
+        sub.position.set(ox, colH / 2 + 0.5, oz);
+        pier.add(sub);
+      }
+
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 2.3), goldMat);
+      collar.position.y = colH - 0.5;
+      pier.add(collar);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 2.8), darkStoneMat);
+      cap.position.y = colH + 0.3;
+      pier.add(cap);
+
+      scene.add(pier);
+
+      // Hanging crimson-and-gold royal banner mounted high on every inner pier!
+      if (idx >= 1 && idx <= 4) {
+        const bHolder = new THREE.Group();
+        bHolder.position.set(side * (colX - 1.3), 12.2, z);
+        bHolder.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8), goldMat);
+        bar.rotation.z = Math.PI / 2;
+        bHolder.add(bar);
+
+        const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 7.2), bannerMat);
+        cloth.position.y = -3.65;
+        bHolder.add(cloth);
+        scene.add(bHolder);
+        banners.push({ group: cloth, phase: idx * 1.15 + (side === 1 ? 0.6 : 0) });
+      }
     }
 
     // Pointed Gothic Transverse Ribbed Vault Arch spanning overhead
     for (const side of [-1, 1]) {
       const archCurve = new THREE.CubicBezierCurve3(
-        new THREE.Vector3(side * colX, colH + 0.2, z),
-        new THREE.Vector3(side * colX * 0.85, colH + 6.4, z),
-        new THREE.Vector3(side * 2.8, colH + 8.6, z),
+        new THREE.Vector3(side * colX, colH + 0.6, z),
+        new THREE.Vector3(side * colX * 0.82, colH + 6.6, z),
+        new THREE.Vector3(side * 2.5, colH + 8.6, z),
         new THREE.Vector3(0, colH + 9.2, z)
       );
-      const archGeo = new THREE.TubeGeometry(archCurve, 22, 0.42, 8, false);
+      const archGeo = new THREE.TubeGeometry(archCurve, 22, 0.46, 8, false);
       disposables.push(archGeo);
       scene.add(new THREE.Mesh(archGeo, darkStoneMat));
     }
 
-    // Gilded keystone boss at the apex of each Gothic vault arch
-    const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), goldMat);
+    const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), goldMat);
     boss.position.set(0, colH + 9.1, z);
     scene.add(boss);
 
-    // Tall hanging Crimson & Gold Banners between pairs of columns (subtle sway)
+    // Tall Pointed Stained-Glass Lancet Windows + Golden God-Rays + Floor Light Pools!
     if (idx < colZ.length - 1) {
-      const bz = (z + colZ[idx + 1]) / 2;
+      const wz = (z + colZ[idx + 1]) / 2;
       for (const side of [-1, 1]) {
-        const bGroup = new THREE.Group();
-        bGroup.position.set(side * (colX - 0.5), 11.4, bz);
-        bGroup.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-
-        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8), goldMat);
-        bar.rotation.z = Math.PI / 2;
-        bGroup.add(bar);
-
-        const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 6.2), bannerMat);
-        cloth.position.y = -3.15;
-        bGroup.add(cloth);
-
-        scene.add(bGroup);
-        banners.push({ group: cloth, phase: idx * 1.1 + (side === 1 ? 0.7 : 0) });
-
-        // Tall arched stained-glass lancet window behind the colonnade
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 9.2), lancetMat);
-        win.position.set(side * (colX + 3.2), 7.8, bz);
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11.2), lancetMat);
+        win.position.set(side * (colX + 3.05), 8.2, wz);
         win.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
         scene.add(win);
 
-        const winTop = new THREE.Mesh(new THREE.CircleGeometry(1.4, 16, 0, Math.PI), lancetMat);
-        winTop.position.set(side * (colX + 3.2), 12.4, bz);
-        winTop.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-        scene.add(winTop);
-
-        // Angled Volumetric Golden God-Rays streaming from side lancet windows!
-        if (idx >= 1 && idx <= 3) {
-          const ray = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 19), rayMat);
-          ray.position.set(side * 9.8, 5.8, bz);
-          ray.rotation.z = side * -0.58;
-          ray.rotation.y = side * 0.14;
+        // Diagonal golden sunlight beams & warm floor light pools (right side stronger like King's Landing morning sun!)
+        if (side === 1 && idx <= 3) {
+          const ray = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 22), rayMat);
+          ray.position.set(8.6, 6.2, wz);
+          ray.rotation.z = -0.78;
           scene.add(ray);
+
+          const pool = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 6.0), poolMat);
+          pool.rotation.x = -Math.PI / 2;
+          pool.position.set(3.5, 0.035, wz);
+          scene.add(pool);
         }
       }
     }
   });
 
-  // Side recessed sandstone curtain walls & upper gallery balustrades (sealed to ceiling)
+  // Side Red-Sandstone Curtain Walls & Upper Gallery Ledges
   for (const side of [-1, 1]) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 26, 54), wallMat);
-    wall.position.set(side * (colX + 4.0), 13.0, 0);
+    wall.position.set(side * (colX + 3.9), 13.0, 0);
     scene.add(wall);
 
-    const gallery = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 50), darkStoneMat);
+    const gallery = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 50), darkStoneMat);
     gallery.position.set(side * (colX + 1.8), 10.6, 0);
     scene.add(gallery);
   }
 
-  // Subtle dark cathedral timber-and-stone ceiling slab enclosing the vault overhead
-  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x160f0c, roughness: 0.94, metalness: 0.08 });
+  // Enclosed Cathedral Vault Ceiling
+  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x1b120e, roughness: 0.94, metalness: 0.08 });
   disposables.push(ceilingMat);
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(44, 54), ceilingMat);
   ceiling.rotation.x = Math.PI / 2;
   ceiling.position.set(0, 24.4, 0);
   scene.add(ceiling);
 
-  // Corner stone buttresses sealing all 4 wall intersections
+  // Corner Stone Buttresses
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const corner = new THREE.Mesh(new THREE.BoxGeometry(3.2, 26, 3.2), darkStoneMat);
-      corner.position.set(sx * (colX + 3.2), 13.0, sz * 23.8);
-      scene.add(corner);
+      const c = new THREE.Mesh(new THREE.BoxGeometry(3.4, 26, 3.4), darkStoneMat);
+      c.position.set(sx * (colX + 3.0), 13.0, sz * 23.6);
+      scene.add(c);
     }
   }
 
-  // ===== 4. Commanding Back Apse Wall & Giant Stained-Glass Rose Window =====
+  // ===== 4. Grand North Apse Wall Behind the Iron Throne & Stained-Glass Rose Window =====
   const apseWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
-  apseWall.position.set(0, 12.5, -24.6);
+  apseWall.position.set(0, 12.5, -24.4);
   scene.add(apseWall);
 
-  // Monumental South Entrance Wall with Oak & Iron Great Hall Double Doors (encloses 360° view!)
+  for (const side of [-1, 1]) {
+    const pil = new THREE.Mesh(new THREE.BoxGeometry(2.6, 25, 3.0), darkStoneMat);
+    pil.position.set(side * 8.0, 12.5, -23.1);
+    scene.add(pil);
+
+    const apseWin = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 12.4), lancetMat);
+    apseWin.position.set(side * 12.2, 9.6, -23.1);
+    scene.add(apseWin);
+
+    // Tall royal crimson banners flanking the Throne Apse
+    const bh = new THREE.Group();
+    bh.position.set(side * 8.0, 14.2, -21.3);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.8, 8), goldMat);
+    bar.rotation.z = Math.PI / 2;
+    bh.add(bar);
+    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 10.4), bannerMat);
+    cloth.position.y = -5.25;
+    bh.add(cloth);
+    scene.add(bh);
+    banners.push({ group: cloth, phase: side === 1 ? 2.2 : 0.8 });
+  }
+
+  // Towering Glowing Stained-Glass Rose Window framing the Iron Throne!
+  const rose = new THREE.Mesh(
+    new THREE.CircleGeometry(6.0, 48),
+    new THREE.MeshBasicMaterial({ map: roseTex })
+  );
+  rose.position.set(0, 11.4, -23.1);
+  scene.add(rose);
+  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(6.14, 0.42, 10, 48), darkStoneMat);
+  roseRim.position.set(0, 11.4, -22.9);
+  scene.add(roseRim);
+  const roseGold = new THREE.Mesh(new THREE.TorusGeometry(5.82, 0.1, 8, 48), goldMat);
+  roseGold.position.set(0, 11.4, -22.8);
+  scene.add(roseGold);
+
+  // Subtle Monumental South Entrance Wall with Oak & Iron Great Doors (360° enclosure)
   const southWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
   southWall.position.set(0, 12.5, 25.0);
   scene.add(southWall);
 
-  const doorOakMat = new THREE.MeshStandardMaterial({ color: 0x2c1b13, roughness: 0.86, metalness: 0.12 });
-  disposables.push(doorOakMat);
-  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(7.2, 10.6, 1.4), darkStoneMat);
-  doorFrame.position.set(0, 5.3, 23.7);
-  scene.add(doorFrame);
-
+  const doorOak = new THREE.MeshStandardMaterial({ color: 0x331f16, roughness: 0.84, metalness: 0.12 });
+  disposables.push(doorOak);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(7.6, 11.0, 1.4), darkStoneMat);
+  frame.position.set(0, 5.5, 23.6);
+  scene.add(frame);
   for (const side of [-1, 1]) {
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(2.85, 9.2, 0.45), doorOakMat);
-    leaf.position.set(side * 1.48, 4.6, 23.3);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(2.95, 9.6, 0.45), doorOak);
+    leaf.position.set(side * 1.52, 4.8, 23.2);
     scene.add(leaf);
-
-    // Forged iron strap hinges across the Great Doors
-    for (const hy of [2.1, 4.8, 7.5]) {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.12), ironMat);
-      strap.position.set(side * 1.48, hy, 23.02);
+    for (const hy of [2.2, 4.9, 7.6]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.22, 0.12), ironMat);
+      strap.position.set(side * 1.52, hy, 22.92);
       scene.add(strap);
     }
-
-    // Bronze ring knocker
     const knocker = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.06, 6, 16), goldMat);
-    knocker.position.set(side * 0.55, 4.1, 22.95);
+    knocker.position.set(side * 0.56, 4.2, 22.86);
     scene.add(knocker);
-
-    // Flanking stone pilasters & banners on the south entrance wall
-    const sp = new THREE.Mesh(new THREE.BoxGeometry(2.0, 24, 2.4), darkStoneMat);
-    sp.position.set(side * 7.8, 12.0, 23.6);
-    scene.add(sp);
   }
-
-  // Upper South Rose Window so spinning 180° looks equally regal
   const southRose = new THREE.Mesh(
     new THREE.CircleGeometry(3.8, 36),
     new THREE.MeshBasicMaterial({ map: roseTex })
   );
-  southRose.position.set(0, 15.8, 23.6);
+  southRose.position.set(0, 15.8, 23.5);
   southRose.rotation.y = Math.PI;
   scene.add(southRose);
-  const southRoseRim = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.28, 8, 36), darkStoneMat);
-  southRoseRim.position.set(0, 15.8, 23.45);
+  const southRoseRim = new THREE.Mesh(new THREE.TorusGeometry(3.92, 0.3, 8, 36), darkStoneMat);
+  southRoseRim.position.set(0, 15.8, 23.38);
   scene.add(southRoseRim);
 
-  // Two monumental buttress pilasters framing the north rose window
-  for (const side of [-1, 1]) {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(2.4, 25, 2.8), darkStoneMat);
-    pil.position.set(side * 7.8, 12.5, -23.4);
-    scene.add(pil);
-
-    // Tall royal banners flanking the Iron Throne apse
-    const bGroup = new THREE.Group();
-    bGroup.position.set(side * 7.8, 13.8, -21.7);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.6, 8), goldMat);
-    bar.rotation.z = Math.PI / 2;
-    bGroup.add(bar);
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 9.5), bannerMat);
-    cloth.position.y = -4.8;
-    bGroup.add(cloth);
-    scene.add(bGroup);
-    banners.push({ group: cloth, phase: side === 1 ? 2.4 : 0.9 });
-
-    // Flanking narrow stained-glass lancets behind the apse wings
-    const apseLancet = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 11.5), lancetMat);
-    apseLancet.position.set(side * 12.6, 9.5, -23.4);
-    scene.add(apseLancet);
-  }
-
-  // Giant glowing Stained-Glass Rose Window
-  const roseMesh = new THREE.Mesh(
-    new THREE.CircleGeometry(5.6, 48),
-    new THREE.MeshBasicMaterial({ map: roseTex })
-  );
-  roseMesh.position.set(0, 11.2, -23.4);
-  scene.add(roseMesh);
-
-  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(5.72, 0.36, 10, 48), darkStoneMat);
-  roseRim.position.set(0, 11.2, -23.25);
-  scene.add(roseRim);
-
-  const roseGoldRing = new THREE.Mesh(new THREE.TorusGeometry(5.45, 0.09, 8, 48), goldMat);
-  roseGoldRing.position.set(0, 11.2, -23.15);
-  scene.add(roseGoldRing);
-
-  // Monumental slanted golden sunlight beam descending from the Rose Window right onto the Iron Throne!
-  const throneBeam = new THREE.Mesh(new THREE.ConeGeometry(8.6, 26, 28, 1, true), rayMat);
-  throneBeam.position.set(0, 6.8, -11.6);
-  throneBeam.rotation.x = 1.04;
-  scene.add(throneBeam);
-
-  // ===== 5. Eight Tall Forged-Iron Braziers & Flickering Flames =====
+  // ===== 5. Eight Forged-Iron Braziers with Soft Flickering Flame Sprites =====
   const braziers = [];
   const brazierCoords = [
-    [-4.8, 0.0, -3.5, true],
-    [4.8, 0.0, -3.5, true],
-    [-4.4, 0.0, 4.4, true],
-    [4.4, 0.0, 4.4, true],
-    [-5.8, 0.0, 11.2, false],
-    [5.8, 0.0, 11.2, false],
-    [-5.8, 0.0, 18.0, false],
-    [5.8, 0.0, 18.0, false],
+    [-5.8, 0.85, throneZ + 4.4, true],
+    [5.8, 0.85, throneZ + 4.4, true],
+    [-4.8, 0.0, -5.0, true],
+    [4.8, 0.0, -5.0, true],
+    [-5.6, 0.0, 4.0, false],
+    [5.6, 0.0, 4.0, false],
+    [-5.6, 0.0, 13.0, false],
+    [5.6, 0.0, 13.0, false],
   ];
   brazierCoords.forEach(([bx, by, bz, hasLight], i) => {
-    const b = buildBrazier(bx, by, bz, ironMat, flameMat, flameCoreMat, disposables);
+    const b = buildIronBrazier(bx, by, bz, ironMat, goldMat, flameTex, disposables);
     scene.add(b.group);
     let light = null;
     if (hasLight) {
-      light = new THREE.PointLight(0xf0923e, 3.0, 20, 1.5);
+      light = new THREE.PointLight(0xff9438, 3.6, 22, 1.45);
       light.position.copy(b.basePos);
       scene.add(light);
     }
-    braziers.push({ ...b, light, phase: i * 1.7 + Math.random() });
+    braziers.push({ ...b, light, phase: i * 1.6 + Math.random() });
   });
 
-  // ===== 6. Hanging Iron Chandeliers along the Nave Vault =====
+  // ===== 6. Hanging Iron Ring Chandeliers =====
   const chandeliers = [];
-  for (const cz of [-6.5, 8.5]) {
+  for (const cz of [-6.0, 8.0]) {
     const cg = new THREE.Group();
-    cg.position.set(0, 13.6, cz);
-
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 9.2, 6), ironMat);
-    chain.position.y = 4.6;
+    cg.position.set(0, 14.8, cz);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 9.6, 6), ironMat);
+    chain.position.y = 4.8;
     cg.add(chain);
-
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.09, 6, 24), ironMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.1, 6, 24), ironMat);
     ring.rotation.x = Math.PI / 2;
     cg.add(ring);
-
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2;
-      const candle = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 6, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffd584 })
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      const flame = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: flameTex,
+          color: 0xffd278,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
       );
-      candle.position.set(Math.cos(a) * 2.2, 0.16, Math.sin(a) * 2.2);
-      cg.add(candle);
+      flame.position.set(Math.cos(a) * 2.4, 0.25, Math.sin(a) * 2.4);
+      flame.scale.set(0.45, 0.65, 1);
+      cg.add(flame);
     }
-    const cLight = new THREE.PointLight(0xf0b164, 1.6, 22, 1.6);
+    const cLight = new THREE.PointLight(0xffb866, 2.2, 24, 1.5);
     cg.add(cLight);
     scene.add(cg);
     chandeliers.push({ light: cLight, phase: cz * 0.4 });
   }
 
-  // ===== 7. Radial Chamber Plinth Beacons & Anchors =====
+  // ===== 7. Radial Room Beacons (grounded gently in front of the Throne) =====
   const domCount = Math.max(1, domains.length);
   const domainLabelAnchors = [];
   domains.forEach((dom, i) => {
     const angle = (i / domCount) * Math.PI * 2 - Math.PI / 2;
-    const sx = Math.cos(angle) * 14.0;
-    const sz = Math.sin(angle) * 14.0;
-    const spokeGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(Math.cos(angle) * 5.0, 0.04, Math.sin(angle) * 5.0),
-      new THREE.Vector3(sx, 0.04, sz),
-    ]);
-    disposables.push(spokeGeo);
-    const spoke = new THREE.Line(
-      spokeGeo,
-      new THREE.LineBasicMaterial({ color: new THREE.Color(dom.color || '#c89b5a'), transparent: true, opacity: 0.28 })
-    );
-    scene.add(spoke);
+    const rx = Math.cos(angle) * 10.6;
+    const rz = Math.sin(angle) * 8.2 - 1.0;
 
     const beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.38, 0.34, 8),
+      new THREE.CylinderGeometry(0.16, 0.26, 0.24, 8),
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(dom.color || '#c89b5a'),
         emissive: new THREE.Color(dom.color || '#c89b5a'),
         emissiveIntensity: 0.72,
-        roughness: 0.38,
+        roughness: 0.35,
       })
     );
-    beacon.position.set(Math.cos(angle) * 12.6, 0.17, Math.sin(angle) * 12.6);
+    beacon.position.set(rx, 0.12, rz);
     scene.add(beacon);
 
     domainLabelAnchors.push({
@@ -998,26 +1232,28 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
       text: dom.name.toUpperCase(),
       color: dom.color,
       isDomain: true,
-      pos: new THREE.Vector3(Math.cos(angle) * 13.2, 0.75, Math.sin(angle) * 13.2),
+      pos: new THREE.Vector3(rx, 0.65, rz),
       dimmed: Boolean(domainFilter && domainFilter !== dom.id),
     });
   });
 
-  // ===== 8. Swirling Golden Dust Motes & Rising Brazier Embers =====
-  const moteCount = 320;
+  // ===== 8. Warm Golden Dust Motes =====
+  const moteCount = 300;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (Math.random() - 0.5) * 32;
-    motePos[i * 3 + 1] = 0.5 + Math.random() * 16;
+    motePos[i * 3] = (Math.random() - 0.5) * 30;
+    motePos[i * 3 + 1] = 0.6 + Math.random() * 17;
     motePos[i * 3 + 2] = (Math.random() - 0.5) * 38;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   const moteMat = new THREE.PointsMaterial({
-    color: 0xf2c87d,
-    size: 0.13,
+    color: 0xffd584,
+    size: 0.24,
+    map: lightPoolTex,
     transparent: true,
-    opacity: 0.5,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   disposables.push(moteGeo, moteMat);
@@ -1030,6 +1266,7 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     moteGeo,
     moteCount,
     domainLabelAnchors,
+    flameTex,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       disposables.forEach((d) => d.dispose());

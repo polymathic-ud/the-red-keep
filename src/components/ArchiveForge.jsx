@@ -15,6 +15,34 @@ import { countWords, EDGE_TYPE_MAP, formatRelativeTime, MATURITY_MAP, MATURITY_S
 import { getLastBackupAt } from '../db/vaultIO';
 import { useVault } from '../state/VaultContext';
 
+const SRS_STORAGE_KEY = 'rk_recall_srs';
+
+function loadSRS() {
+  try {
+    return JSON.parse(localStorage.getItem(SRS_STORAGE_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSRS(map) {
+  try {
+    localStorage.setItem(SRS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function extractFlashcardAnswer(note) {
+  const raw = String(note.content || '');
+  // Prioritize legal/debate/research key sections when present
+  const match = raw.match(/##\s+(?:Ratio|Holding|Rule|Core Claim|Thesis|Decision|Constructive)[^\n]*\n+([\s\S]{10,420}?)(?:\n##\s|$)/i);
+  if (match && match[1].trim()) {
+    return stripMarkdownExcerpt(match[1], 360);
+  }
+  return stripMarkdownExcerpt(raw, 360) || 'No prose yet — open this Scroll to add details.';
+}
+
 export function ArchiveForge() {
   const {
     notes,
@@ -30,12 +58,43 @@ export function ArchiveForge() {
     showToast,
   } = useVault();
 
-  const [tab, setTab] = useState('pipeline'); // pipeline | ledger | sources | diagnostics | review
+  const [tab, setTab] = useState('pipeline'); // pipeline | ledger | sources | recall | diagnostics | review
   const [ledgerQuery, setLedgerQuery] = useState('');
   const [ledgerDomain, setLedgerDomain] = useState('all');
   const [ledgerArea, setLedgerArea] = useState('all');
   const [ledgerMaturity, setLedgerMaturity] = useState('all');
+  const [srsMap, setSrsMap] = useState(() => loadSRS());
+  const [recallRoom, setRecallRoom] = useState('all');
+  const [cardFlipped, setCardFlipped] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
+
+  const recallQueue = useMemo(() => {
+    return notes
+      .filter((n) => recallRoom === 'all' || n.domainId === recallRoom)
+      .filter((n) => {
+        const entry = srsMap[n.id];
+        return !entry || (entry.dueAt || 0) <= nowMs;
+      })
+      .sort((a, b) => (srsMap[a.id]?.dueAt || 0) - (srsMap[b.id]?.dueAt || 0));
+  }, [notes, recallRoom, srsMap, nowMs]);
+
+  const gradeRecallCard = (noteId, days, label) => {
+    const t = Date.now();
+    const next = {
+      ...srsMap,
+      [noteId]: {
+        dueAt: t + days * 86400000,
+        lastRatedAt: t,
+        intervalDays: days,
+      },
+    };
+    setSrsMap(next);
+    saveSRS(next);
+    setCardFlipped(false);
+    setNowMs(t);
+    showToast(`Scheduled next review in ${days}d (${label})`);
+  };
 
   const sourcedNotes = useMemo(
     () =>
@@ -160,13 +219,16 @@ export function ArchiveForge() {
               Ledger Table
             </button>
             <button type="button" id="btn-tab-sources" className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}>
-              Sources &amp; Citations ({sourcedNotes.length})
+              Sources ({sourcedNotes.length})
+            </button>
+            <button type="button" id="btn-tab-recall" className={tab === 'recall' ? 'active' : ''} onClick={() => { setTab('recall'); setCardFlipped(false); }}>
+              Recall ({recallQueue.length})
             </button>
             <button type="button" className={tab === 'diagnostics' ? 'active' : ''} onClick={() => setTab('diagnostics')}>
               Diagnostics
             </button>
             <button type="button" className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
-              Review ({reviewQueue.length})
+              Queue ({reviewQueue.length})
             </button>
           </div>
 
@@ -182,6 +244,162 @@ export function ArchiveForge() {
             </span>
           </div>
         </div>
+
+        {/* Spaced-Repetition Recall Forge (Case Ratios, Rules & Debate Flashcards) */}
+        {tab === 'recall' && (() => {
+          const activeCard = recallQueue[0] || null;
+          const dom = activeCard ? domainMap.get(activeCard.domainId) : null;
+          return (
+            <section className="rk-panel-card" style={{ gap: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <div className="rk-section-title" style={{ margin: 0 }}>
+                    Recall Forge — Active Spaced Repetition ({recallQueue.length} due)
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    Drill case ratios, rules, treaty articles, and debate claims straight from your vault.
+                  </div>
+                </div>
+                <select
+                  value={recallRoom}
+                  onChange={(e) => { setRecallRoom(e.target.value); setCardFlipped(false); }}
+                  style={{ fontSize: 12, padding: '5px 8px' }}
+                >
+                  <option value="all">All Rooms</option>
+                  {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </div>
+
+              {!activeCard ? (
+                <div className="rk-empty" style={{ padding: 36 }}>
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 17, color: 'var(--sage)' }}>
+                    All Cards Reviewed!
+                  </div>
+                  <div style={{ fontSize: 12.5 }}>
+                    Nothing due right now in {recallRoom === 'all' ? 'the Keep' : domainMap.get(recallRoom)?.name}.
+                  </div>
+                  <button
+                    type="button"
+                    className="rk-btn"
+                    onClick={() => {
+                      setSrsMap({});
+                      saveSRS({});
+                      setNowMs(Date.now());
+                      showToast('Reset Recall deck — all Scrolls due again');
+                    }}
+                  >
+                    Reset Deck
+                  </button>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    maxWidth: 680,
+                    width: '100%',
+                    margin: '4px auto',
+                    padding: '28px 26px',
+                    borderRadius: 'var(--radius-lg)',
+                    background: 'linear-gradient(180deg, rgba(34,27,22,0.98) 0%, rgba(21,16,13,0.98) 100%)',
+                    border: `1px solid ${cardFlipped ? 'var(--border-strong)' : 'var(--border-subtle)'}`,
+                    borderTop: `2.5px solid ${dom?.color || 'var(--bronze)'}`,
+                    boxShadow: 'var(--shadow-lg), var(--shadow-inset-top)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 16,
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="rk-chip" style={{ color: dom?.color }}>
+                      {dom?.name}{activeCard.area ? ` / ${activeCard.area}` : ''}
+                    </span>
+                    <span className="rk-chip rk-chip-mono">
+                      {MATURITY_MAP[activeCard.maturity]?.label}
+                    </span>
+                  </div>
+
+                  <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 21, letterSpacing: '0.03em' }}>
+                    {activeCard.title}
+                  </h3>
+
+                  {!cardFlipped ? (
+                    <>
+                      <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-muted)' }}>
+                        Recall the core rule, ratio, thesis, citation, and strongest counter-argument before flipping.
+                      </p>
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+                        <button
+                          type="button"
+                          id="btn-flip-card"
+                          className="rk-btn rk-btn-bronze"
+                          style={{ padding: '8px 22px', fontSize: 13 }}
+                          onClick={() => setCardFlipped(true)}
+                        >
+                          Reveal Answer
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div
+                        style={{
+                          textAlign: 'left',
+                          padding: '14px 16px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'rgba(10, 8, 7, 0.55)',
+                          borderLeft: '2.5px solid var(--bronze)',
+                          fontFamily: 'var(--font-serif)',
+                          fontSize: 16.5,
+                          lineHeight: 1.55,
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {extractFlashcardAnswer(activeCard)}
+                        {activeCard.source && (
+                          <div style={{ marginTop: 10, fontSize: 12.5, fontStyle: 'italic', color: 'var(--bronze-light)' }}>
+                            Citation: {activeCard.source}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="rk-btn"
+                          style={{ borderColor: 'var(--border-crimson)', color: '#df8078' }}
+                          onClick={() => gradeRecallCard(activeCard.id, 1, 'Again')}
+                        >
+                          Again · 1d
+                        </button>
+                        <button
+                          type="button"
+                          className="rk-btn rk-btn-bronze"
+                          onClick={() => gradeRecallCard(activeCard.id, 4, 'Good')}
+                        >
+                          Good · 4d
+                        </button>
+                        <button
+                          type="button"
+                          className="rk-btn"
+                          style={{ borderColor: 'rgba(110,154,130,0.45)', color: 'var(--sage)' }}
+                          onClick={() => gradeRecallCard(activeCard.id, 14, 'Mastered')}
+                        >
+                          Mastered · 14d
+                        </button>
+                        <button
+                          type="button"
+                          className="rk-btn rk-btn-ghost"
+                          onClick={() => openNote(activeCard.id)}
+                        >
+                          Open Scroll →
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Sources & Legal/Academic Citation Index */}
         {tab === 'sources' && (

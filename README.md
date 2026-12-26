@@ -56,8 +56,8 @@ Default **Houses & Wings (Domains)** organize the Keep around six customizable c
 ## The Six Chambers & How to Use Them
 
 ### 1. The Throne Hall (3D Sanctum & 2D Knowledge Graph)
-An interactive Three.js **3D Great Hall** (with seamless **`3D | 2D`** switching to the high-DPI HTML5 Canvas fallback) featuring the octagonal obsidian dais, stylized Iron Throne monolith, flickering braziers, rose window halo, floating dust motes, and curved 3D relationship arcs.
-- **3D Sanctum Controls:** Orbit, pan, and zoom smoothly through your constellation. Jump between **`Nave`**, **`Top`**, and **`Throne`** camera presets, or toggle slow **`Drift`** auto-orbit. Nodes scale by **PageRank** centrality, elevate by maturity, and crown Decrees/pinned Scrolls with golden rings.
+An interactive Three.js **3D Red Keep Great Hall** (with seamless **`3D | 2D`** switching to the high-DPI HTML5 Canvas fallback) featuring PMREM metallic reflections, a sculpted **152-broadblade Iron Throne** atop a 10-step North-dais staircase, Seven-Pointed Rose Window, leaded stained-glass lancets, clustered Gothic piers, swaying crimson-gold banners, flickering flame-sprite braziers, enclosed South Great Doors, golden dust motes, and curved 3D relationship arcs.
+- **3D Sanctum Controls:** Orbit, pan, and zoom smoothly inside the enclosed hall (strict per-frame camera bounds keep you inside the walls). Jump between **`Nave`**, **`Top`**, and **`Throne`** camera presets, toggle slow **`Drift`** auto-orbit, or click **`Explore Hall` / `Show Nodes`** to hide the crystal orbs and admire the unobstructed Great Hall. Nodes scale by **PageRank** centrality, elevate by maturity, and crown Decrees/pinned Scrolls with golden rings.
 - **2D Layout Modes:** Switch to **`2D`** for *Throne Radial*, *Organic Force* physics, or *Maturity Tiers* columns.
 - **Auto-Weave Button:** Click **`Auto-Weave`** in the top bar (or the wand icon inside any selected node's Inspector) to automatically analyze your Scrolls and forge typed semantic links (`supports`, `contradicts`, `questions`, `derives_from`, `analogizes`, `inspires`) with confidence scores and human-readable rationales.
 - **Edge Filters:** Toggle between **All**, **Typed**, and **Tensions** (`contradicts` / `questions`).
@@ -67,13 +67,17 @@ An interactive Three.js **3D Great Hall** (with seamless **`3D | 2D`** switching
 
 ### 2. The Codex (Writing, Linking & Attachments)
 A three-column Second-Brain editor built for atomic thinking and refactoring.
-- **Left Scroll Rail:** Search, sort by *Recent*, *Crown Hubs (PageRank)*, *Maturity*, or *A → Z*, create blank Scrolls, or click **`Tpl`** to spawn from **6 structured templates**:
+- **Left Scroll Rail:** Search, sort by *Recent*, *Crown Hubs (PageRank)*, *Maturity*, or *A → Z*, create blank Scrolls, or click **`Tpl`** to spawn from **10 structured templates**:
   - *Atomic Evergreen Tome*
   - *Book / Paper Distillation*
   - *Decision Pre-Mortem*
   - *First-Principles Breakdown*
   - *Creative / Worldbuilding Codex*
   - *Conversation / Synthesis Log*
+  - *IRAC Case Brief*
+  - *Statute / Treaty Provision*
+  - *Debate / Moot Case Brief*
+  - *Research Literature Note*
 - **Editor Modes:** **Write**, **Split** (live Markdown + `[[wikilink]]` preview), and **Read**.
 - **Bidirectional `[[Wikilinks]]`:** Type `[[` to open live inline autocomplete (matches titles and aliases). Clicking a resolved link jumps there; clicking a dashed crimson broken link **forges that new Scroll** on the spot.
 - **Typed Semantic Relationships:** Use the **Links** tab in the right Inspector to bind explicit typed edges with a rationale: `supports`, `contradicts`, `inspires`, `derives_from`, `analogizes`, or `questions`.
@@ -90,7 +94,7 @@ A three-column Second-Brain editor built for atomic thinking and refactoring.
 ### 3. The Small Council (6-Lens Dialectical Desk & Debate / Moot Prep)
 Switch seamlessly between two modes:
 - **6-Lens Council:** Six thinking lenses (*Master of Whispers*, *Hand of the King*, *Grand Maester*, *Lord Commander*, *Master of Laws*, *Master of Coin*) pulling live contradictions, closest neighbors, and distant cross-domain Scrolls from your vault (plus optional BYO-LLM **Ask AI**).
-- **Debate / Moot Prep:** Four-quadrant competitive debate & moot court board (*Framing, Definitions & Burden*, *Proposition / Government Case*, *Opposition / Rebuttal & Counter-Case*, *Weighing & Judge Ballot*). Click **`Pull Authorities`** to auto-pull matching `[[Scroll]]` citations and detected contradictions directly from your vault, then **`Compile Draft`** or **`Seal as Decree`**.
+- **Debate / Moot Prep:** Four-quadrant competitive debate & moot court board (*Framing, Definitions & Burden*, *Proposition / Government Case*, *Opposition / Rebuttal & Counter-Case*, *Weighing & Judge Ballot*). Includes a built-in offline **Speech Timer** (`7m BP/AP`, `5m Reply`, `10m Moot`, `1m POI`) with **Protected Time** / **Open for POIs** / **TIME** badges and a Web Audio bell chime. Click **`Pull Authorities`** to auto-pull matching `[[Scroll]]` citations and detected contradictions directly from your vault, then **`Compile Draft`** or **`Seal as Decree`**.
 
 ### 4. The War Table (Spatial Argument & Evidence Map)
 An infinite pan/zoom carved-slate spatial board for mapping essays, legal authorities, strategy, and root-cause clashes.
@@ -99,11 +103,12 @@ An infinite pan/zoom carved-slate spatial board for mapping essays, legal author
 - Draw directional **typed SVG connectors** between cards (click the link icon on card A, then click card B). **Click** a label to cycle relation type; **`Shift + Click`** to remove.
 - **Compile:** Gathers regions, cards, and relationships into a structured new Markdown Scroll in your Codex.
 
-### 5. Archive & Forge (Research Command Header, Sources Index & Pipeline)
+### 5. Archive & Forge (Research Command Header, Sources Index, Recall Forge & Pipeline)
 - **Research Command Header:** Live **Total Words**, **Sources Cited** (click to jump straight to the Citations Index), **Avg Links / Scroll**, **Active Tensions**, **Stored Files**, and **Last Backup**.
 - **Pipeline:** 4-column Zettelkasten Kanban (*Whisper* → *Scroll* → *Tome* → *Decree*) with 1-click **Promote** buttons.
 - **Ledger Table:** Searchable, **Room → Area → Stage** filterable table with inline dropdowns for bulk organization.
 - **Sources & Citations Index:** Lists every Scroll with a `Source` citation (cases, treaties, papers, books) with 1-click **Copy Cite**.
+- **Recall Forge (`Recall` tab):** Offline SM-2-lite spaced-repetition flashcard trainer stored in `localStorage` (`rk_recall_srs`). Auto-extracts key sections (`Ratio`, `Holding`, `Rule`, `Core Claim`, `Thesis`, `Decision`, `Constructive`) plus citations; filter by Room and grade cards with **`Again · 1d`**, **`Good · 4d`**, or **`Mastered · 14d`**.
 - **Diagnostics & Review:** **Crown Hubs** (PageRank), **Un-forged Links**, **Dialectical Tensions**, **Orphans**, and **Spaced Synthesis Queue**.
 
 ### 6. The Oracle (Converse with the Collective Repo)

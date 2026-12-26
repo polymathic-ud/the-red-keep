@@ -55,6 +55,7 @@ export function ThroneHall() {
   const [hoveredId, setHoveredId] = useState(null);
   const [edgeTypeFilter, setEdgeTypeFilter] = useState('all'); // all | tension | typed
   const [showLabels, setShowLabels] = useState(false);
+  const [showNodes, setShowNodes] = useState(true);
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const [bridgeA, setBridgeA] = useState('');
   const [bridgeB, setBridgeB] = useState('');
@@ -652,6 +653,7 @@ export function ThroneHall() {
           onSelectId={setSelectedId}
           onOpenNote={openNote}
           showLabels={showLabels}
+          showNodes={showNodes}
           bridgePath={bridgePath}
           bridgeSet={bridgeSet}
           bridgeEdgeSet={bridgeEdgeSet}
@@ -744,6 +746,18 @@ export function ThroneHall() {
             <GitBranch size={13} />
             Bridge
           </button>
+
+          {viewDim === '3d' && (
+            <button
+              type="button"
+              id="btn-toggle-nodes"
+              className={`rk-btn rk-hud-panel ${!showNodes ? 'rk-btn-bronze' : ''}`}
+              title="Toggle crystal nodes to admire the unobstructed 3D Red Keep Throne Room"
+              onClick={() => setShowNodes((v) => !v)}
+            >
+              {showNodes ? 'Explore Hall' : 'Show Nodes'}
+            </button>
+          )}
 
           <button
             type="button"

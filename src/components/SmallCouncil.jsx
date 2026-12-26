@@ -2,11 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   Dices,
   Loader2,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Scale,
   ScrollText,
   Sparkles,
+  Timer,
   Trash2,
   Wand2,
   X,
@@ -21,6 +24,149 @@ import {
 import { retrievePassages } from '../engine/oracleEngine';
 import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
+
+function playTimerChime(doubleBeep = false) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const beep = (start) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(doubleBeep ? 660 : 520, start);
+      gain.gain.setValueAtTime(0.08, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    };
+    beep(ctx.currentTime);
+    if (doubleBeep) beep(ctx.currentTime + 0.22);
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
+const TIMER_PRESETS = [
+  { label: '7m BP/AP', seconds: 420, protectedSec: 60 },
+  { label: '5m Reply', seconds: 300, protectedSec: 60 },
+  { label: '10m Moot', seconds: 600, protectedSec: 60 },
+  { label: '1m POI', seconds: 60, protectedSec: 0 },
+];
+
+function DebateSpeechTimer() {
+  const [preset, setPreset] = useState(TIMER_PRESETS[0]);
+  const [remaining, setRemaining] = useState(TIMER_PRESETS[0].seconds);
+  const [running, setRunning] = useState(false);
+
+  React.useEffect(() => {
+    if (!running) return undefined;
+    const id = setInterval(() => {
+      setRemaining((prev) => {
+        const next = prev - 1;
+        const elapsed = preset.seconds - next;
+        if (preset.protectedSec > 0 && elapsed === preset.protectedSec) playTimerChime(false);
+        if (preset.protectedSec > 0 && next === preset.protectedSec) playTimerChime(false);
+        if (next <= 0) {
+          playTimerChime(true);
+          setRunning(false);
+          return 0;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [running, preset]);
+
+  const mins = Math.floor(remaining / 60);
+  const secs = remaining % 60;
+  const elapsed = preset.seconds - remaining;
+  const isProtected =
+    preset.protectedSec > 0 &&
+    remaining > 0 &&
+    (elapsed < preset.protectedSec || remaining <= preset.protectedSec);
+  const isOver = remaining === 0;
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        flexWrap: 'wrap',
+        padding: '9px 12px',
+        borderRadius: 'var(--radius-sm)',
+        background: isOver
+          ? 'rgba(196,69,61,0.18)'
+          : isProtected
+            ? 'rgba(200,155,90,0.12)'
+            : 'rgba(12,9,8,0.52)',
+        border: `1px solid ${isOver ? 'var(--border-crimson)' : isProtected ? 'var(--border-strong)' : 'var(--border-hairline)'}`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <Timer size={15} style={{ color: isOver ? '#df8078' : 'var(--bronze-light)' }} />
+        <span
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: 18,
+            fontWeight: 600,
+            color: isOver ? '#df8078' : isProtected ? 'var(--bronze-light)' : 'var(--text-primary)',
+            minWidth: 58,
+          }}
+        >
+          {mins}:{String(secs).padStart(2, '0')}
+        </span>
+        {isOver ? (
+          <span className="rk-chip" style={{ fontSize: 10, color: '#df8078', borderColor: 'var(--border-crimson)' }}>TIME</span>
+        ) : isProtected ? (
+          <span className="rk-chip" style={{ fontSize: 10, color: 'var(--bronze-light)' }}>Protected Time</span>
+        ) : running ? (
+          <span className="rk-chip" style={{ fontSize: 10, color: 'var(--sage)' }}>Open for POIs</span>
+        ) : null}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="rk-seg">
+          {TIMER_PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className={preset.label === p.label ? 'active' : ''}
+              style={{ fontSize: 10.5, padding: '3px 7px' }}
+              onClick={() => { setRunning(false); setPreset(p); setRemaining(p.seconds); }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className={`rk-btn ${running ? 'rk-btn-bronze' : 'rk-btn-primary'}`}
+          style={{ padding: '4px 10px', fontSize: 11.5 }}
+          onClick={() => {
+            if (remaining === 0) setRemaining(preset.seconds);
+            setRunning((v) => !v);
+          }}
+        >
+          {running ? <Pause size={12} /> : <Play size={12} />}
+          {running ? 'Pause' : 'Start'}
+        </button>
+        <button
+          type="button"
+          className="rk-btn"
+          style={{ padding: '4px 8px', fontSize: 11 }}
+          onClick={() => { setRunning(false); setRemaining(preset.seconds); }}
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const MOOT_PANELS = [
   {
@@ -57,7 +203,7 @@ const MOOT_PANELS = [
  * The Small Council — Dual-mode dialectical workbench:
  *  1. 6-Lens Council: Creative, systems, analytical, critical, first-principles & action seats.
  *  2. Debate / Moot Prep: Structured Proposition vs Opposition board with Framing, Weighing,
- *     and 1-click "Pull Vault Authorities" powered directly by your local repository.
+ *     built-in BP/AP/Moot speech timer, and 1-click "Pull Vault Authorities".
  */
 export function SmallCouncil() {
   const {
@@ -465,30 +611,33 @@ export function SmallCouncil() {
 
             {/* Either 6-Lens Council OR Debate / Moot Prep Board */}
             {mode === 'moot' ? (
-              <section className="rk-seats-grid">
-                {MOOT_PANELS.map((panel) => (
-                  <div
-                    key={panel.key}
-                    className="rk-seat-card rk-accent-card"
-                    style={{ '--card-accent': panel.accent }}
-                  >
-                    <div>
-                      <div className="rk-seat-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                        <span className="rk-domain-dot" style={{ background: panel.accent }} />
-                        {panel.title}
+              <>
+                <DebateSpeechTimer />
+                <section className="rk-seats-grid">
+                  {MOOT_PANELS.map((panel) => (
+                    <div
+                      key={panel.key}
+                      className="rk-seat-card rk-accent-card"
+                      style={{ '--card-accent': panel.accent }}
+                    >
+                      <div>
+                        <div className="rk-seat-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <span className="rk-domain-dot" style={{ background: panel.accent }} />
+                          {panel.title}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{panel.subtitle}</div>
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{panel.subtitle}</div>
+                      <textarea
+                        className="rk-seat-textarea"
+                        style={{ minHeight: 165 }}
+                        value={activeSession.moot?.[panel.key] || ''}
+                        onChange={(e) => updateMoot(panel.key, e.target.value)}
+                        placeholder={panel.placeholder}
+                      />
                     </div>
-                    <textarea
-                      className="rk-seat-textarea"
-                      style={{ minHeight: 165 }}
-                      value={activeSession.moot?.[panel.key] || ''}
-                      onChange={(e) => updateMoot(panel.key, e.target.value)}
-                      placeholder={panel.placeholder}
-                    />
-                  </div>
-                ))}
-              </section>
+                  ))}
+                </section>
+              </>
             ) : (
               <section className="rk-seats-grid">
                 {COUNCIL_SEATS.map((seat) => {
