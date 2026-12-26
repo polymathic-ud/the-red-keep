@@ -4,6 +4,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Scale,
   ScrollText,
   Sparkles,
   Trash2,
@@ -17,14 +18,46 @@ import {
   invokeCouncilAI,
   loadAIConfig,
 } from '../engine/councilEngine';
+import { retrievePassages } from '../engine/oracleEngine';
 import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
 
+const MOOT_PANELS = [
+  {
+    key: 'framing',
+    title: 'Framing, Definitions & Burden',
+    subtitle: 'Set the rules of the clash before either bench speaks',
+    accent: '#c89b5a',
+    placeholder: 'Define key terms, status quo problem, burden of proof, and the judging metric…',
+  },
+  {
+    key: 'proposition',
+    title: 'Proposition / Government Case',
+    subtitle: 'Affirmative constructives, warrants & primary authorities',
+    accent: '#6e9a82',
+    placeholder: 'State affirmative contentions, causal mechanisms, case/treaty authority [[links]], and impacts…',
+  },
+  {
+    key: 'opposition',
+    title: 'Opposition / Rebuttal & Counter-Case',
+    subtitle: 'Steelman attacks, distinguishing cases, turns & POI traps',
+    accent: '#c95c48',
+    placeholder: 'Steelman the strongest opposition attack, distinguish unfavorable precedent, and record direct turns…',
+  },
+  {
+    key: 'weighing',
+    title: 'Weighing & Judge Ballot',
+    subtitle: 'Magnitude · Probability · Reversibility · Exclusivity',
+    accent: '#7b97ab',
+    placeholder: 'Compare clash impacts directly: why does your strongest delta win even if the opposing case holds?',
+  },
+];
+
 /**
- * The Small Council — Six-seat dialectical brainstorming & synthesis workbench.
- * Pulls live contradictions, closest neighbors, and distant cross-domain notes
- * directly from your vault into each advisor's interrogation prompt.
- * Works 100% offline, plus supports optional BYO-LLM key configured in Settings.
+ * The Small Council — Dual-mode dialectical workbench:
+ *  1. 6-Lens Council: Creative, systems, analytical, critical, first-principles & action seats.
+ *  2. Debate / Moot Prep: Structured Proposition vs Opposition board with Framing, Weighing,
+ *     and 1-click "Pull Vault Authorities" powered directly by your local repository.
  */
 export function SmallCouncil() {
   const {
@@ -52,6 +85,8 @@ export function SmallCouncil() {
     [council, activeCouncilId]
   );
 
+  const mode = activeSession?.mode === 'moot' ? 'moot' : 'council';
+
   const focusNotes = useMemo(
     () => (activeSession?.focusNoteIds || []).map((id) => vaultIndex.noteMap.get(id)).filter(Boolean),
     [activeSession, vaultIndex]
@@ -75,6 +110,14 @@ export function SmallCouncil() {
     });
   };
 
+  const updateMoot = (key, text) => {
+    if (!activeSession) return;
+    saveCouncilSession({
+      ...activeSession,
+      moot: { ...(activeSession.moot || {}), [key]: text },
+    });
+  };
+
   const handleCollideRandom = () => {
     if (notes.length < 2) return;
     const pool = [...notes].sort(() => Math.random() - 0.5);
@@ -82,10 +125,51 @@ export function SmallCouncil() {
     const b = pool.find((n) => n.domainId !== a.domainId) || pool[1];
     createCouncilSession({
       title: `Collision: ${a.title.slice(0, 22)} × ${b.title.slice(0, 22)}`,
-      question: `What novel insight, framework, or creative premise emerges by fusing "${a.title}" with "${b.title}"?`,
+      question: `What novel insight, argument, or legal synthesis emerges by fusing "${a.title}" with "${b.title}"?`,
       focusNoteIds: [a.id, b.id],
     });
     showToast('Summoned cross-domain collision');
+  };
+
+  const handlePullAuthorities = () => {
+    if (!activeSession) return;
+    const query = (activeSession.question || activeSession.title || '').trim();
+    if (!query) {
+      showToast('Enter a motion or question first to pull relevant authorities.', 'warn');
+      return;
+    }
+    const { passages, relatedEdges } = retrievePassages(query, notes, vaultIndex, { limit: 6 });
+    if (!passages.length) {
+      showToast('No matching Scrolls found in your vault yet.');
+      return;
+    }
+    const uniqueNoteIds = Array.from(new Set(passages.map((p) => p.noteId)));
+    const nextFocus = Array.from(new Set([...(activeSession.focusNoteIds || []), ...uniqueNoteIds]));
+    const citationLines = passages.slice(0, 4).map((p) => `- [[${p.noteTitle}]]${p.section && p.section !== 'Overview' ? ` (${p.section})` : ''}`);
+    const tensionLines = relatedEdges
+      .filter((e) => e.type === 'contradicts' || e.type === 'questions')
+      .slice(0, 3)
+      .map((e) => {
+        const a = vaultIndex.noteMap.get(e.sourceId);
+        const b = vaultIndex.noteMap.get(e.targetId);
+        return a && b ? `- Tension: [[${a.title}]] *${e.type}* [[${b.title}]]` : '';
+      })
+      .filter(Boolean);
+
+    const prevProp = (activeSession.moot?.proposition || '').trim();
+    const prevOpp = (activeSession.moot?.opposition || '').trim();
+    saveCouncilSession({
+      ...activeSession,
+      focusNoteIds: nextFocus,
+      moot: {
+        ...(activeSession.moot || {}),
+        proposition: `${prevProp ? `${prevProp}\n\n` : ''}**Vault Authorities:**\n${citationLines.join('\n')}`,
+        opposition: tensionLines.length
+          ? `${prevOpp ? `${prevOpp}\n\n` : ''}**Detected Contradictions:**\n${tensionLines.join('\n')}`
+          : prevOpp,
+      },
+    });
+    showToast(`Pulled ${uniqueNoteIds.length} relevant Scroll${uniqueNoteIds.length === 1 ? '' : 's'} into Moot brief`);
   };
 
   const handleAskAI = async (seat) => {
@@ -118,6 +202,19 @@ export function SmallCouncil() {
 
   const handleDistillLocal = () => {
     if (!activeSession) return;
+    if (mode === 'moot') {
+      const m = activeSession.moot || {};
+      const draft = [
+        `### Motion / Question: ${activeSession.question || activeSession.title}`,
+        m.framing ? `**Burden & Framing:** ${m.framing.trim()}` : '',
+        m.proposition ? `**Strongest Affirmative Point:** ${m.proposition.trim().slice(0, 260)}` : '',
+        m.opposition ? `**Strongest Counter / Tension:** ${m.opposition.trim().slice(0, 260)}` : '',
+        m.weighing ? `**Decision Criterion / Verdict:** ${m.weighing.trim()}` : '',
+      ].filter(Boolean).join('\n\n');
+      updateSession({ synthesis: draft });
+      showToast('Compiled Moot & Debate summary');
+      return;
+    }
     const draft = compileLocalSynthesis(activeSession, focusNotes);
     updateSession({ synthesis: draft });
     showToast('Compiled offline Council synthesis');
@@ -128,20 +225,29 @@ export function SmallCouncil() {
     const lines = [
       `# ${activeSession.title}`,
       '',
-      `> **Council Question:** ${activeSession.question || activeSession.title}`,
+      `> **${mode === 'moot' ? 'Motion / Issue' : 'Council Question'}:** ${activeSession.question || activeSession.title}`,
       '',
     ];
     if (focusNotes.length) {
-      lines.push(`**Source Scrolls:** ${focusNotes.map((n) => `[[${n.title}]]`).join(' · ')}`, '');
+      lines.push(`**Authorities & Source Scrolls:** ${focusNotes.map((n) => `[[${n.title}]]`).join(' · ')}`, '');
     }
     if (activeSession.synthesis?.trim()) {
       lines.push('## Sovereign Synthesis', activeSession.synthesis.trim(), '');
     }
-    lines.push('## Council Deliberations');
-    for (const s of COUNCIL_SEATS) {
-      const val = (activeSession.entries?.[s.id] || '').trim();
-      if (!val) continue;
-      lines.push(`### ${s.title} *(${s.lens})*`, val, '');
+    if (mode === 'moot') {
+      lines.push('## Debate / Moot Brief');
+      for (const mp of MOOT_PANELS) {
+        const val = (activeSession.moot?.[mp.key] || '').trim();
+        if (!val) continue;
+        lines.push(`### ${mp.title}`, val, '');
+      }
+    } else {
+      lines.push('## Council Deliberations');
+      for (const s of COUNCIL_SEATS) {
+        const val = (activeSession.entries?.[s.id] || '').trim();
+        if (!val) continue;
+        lines.push(`### ${s.title} *(${s.lens})*`, val, '');
+      }
     }
 
     const newNote = await createNote(
@@ -149,8 +255,8 @@ export function SmallCouncil() {
         title: activeSession.title.replace(/^Collision:\s*/i, '').replace(/^Council:\s*/i, '').slice(0, 64) || 'Royal Decree',
         domainId: focusNotes[0]?.domainId || domains[0]?.id,
         maturity: 'decree',
-        tags: ['decree', 'council'],
-        source: `Small Council Session (${new Date().toLocaleDateString()})`,
+        tags: mode === 'moot' ? ['decree', 'debate'] : ['decree', 'council'],
+        source: `Small Council ${mode === 'moot' ? 'Moot Brief' : 'Session'} (${new Date().toLocaleDateString()})`,
         content: lines.join('\n'),
       },
       false
@@ -161,7 +267,7 @@ export function SmallCouncil() {
         sourceId: newNote.id,
         targetId: fn.id,
         type: 'derives_from',
-        rationale: `Forged during Small Council deliberation: ${activeSession.title}`,
+        rationale: `Forged during ${mode === 'moot' ? 'Moot / Debate prep' : 'Small Council deliberation'}: ${activeSession.title}`,
       });
     }
 
@@ -169,6 +275,10 @@ export function SmallCouncil() {
     showToast(`Sealed as Decree «${newNote.title}»`);
     openNote(newNote.id);
   };
+
+  const completedCount = mode === 'moot'
+    ? MOOT_PANELS.filter((p) => (activeSession?.moot?.[p.key] || '').trim()).length
+    : COUNCIL_SEATS.filter((s) => (activeSession?.entries?.[s.id] || '').trim()).length;
 
   return (
     <div className="rk-council-layout">
@@ -179,9 +289,9 @@ export function SmallCouncil() {
             type="button"
             className="rk-btn rk-btn-primary"
             style={{ width: '100%' }}
-            onClick={() => createCouncilSession({ title: 'New Council Session' })}
+            onClick={() => createCouncilSession({ title: 'New Session' })}
           >
-            <Plus size={14} /> Convene Session
+            <Plus size={14} /> New Session
           </button>
           <button
             type="button"
@@ -189,7 +299,7 @@ export function SmallCouncil() {
             style={{ width: '100%' }}
             onClick={handleCollideRandom}
           >
-            <Dices size={14} /> Random Cross-Collision
+            <Dices size={14} /> Cross-Collision
           </button>
         </div>
 
@@ -198,7 +308,11 @@ export function SmallCouncil() {
             <span>Sessions ({council.length})</span>
           </div>
           {council.map((c) => {
-            const filledCount = COUNCIL_SEATS.filter((s) => (c.entries?.[s.id] || '').trim()).length;
+            const isMoot = c.mode === 'moot';
+            const filled = isMoot
+              ? MOOT_PANELS.filter((p) => (c.moot?.[p.key] || '').trim()).length
+              : COUNCIL_SEATS.filter((s) => (c.entries?.[s.id] || '').trim()).length;
+            const total = isMoot ? 4 : 6;
             return (
               <button
                 key={c.id}
@@ -208,8 +322,10 @@ export function SmallCouncil() {
               >
                 <div className="rk-note-row-title">{c.title}</div>
                 <div className="rk-note-row-meta">
-                  <span>{filledCount}/6 seats</span>
-                  {c.sealedNoteId && <span style={{ color: 'var(--bronze-light)' }}>· Sealed</span>}
+                  <span style={{ color: isMoot ? 'var(--bronze-light)' : 'var(--text-muted)' }}>
+                    {isMoot ? 'Moot' : 'Council'} · {filled}/{total}
+                  </span>
+                  {c.sealedNoteId && <span style={{ color: 'var(--sage)' }}>· Sealed</span>}
                   <span style={{ marginLeft: 'auto' }}>{formatRelativeTime(c.updatedAt)}</span>
                 </div>
               </button>
@@ -218,40 +334,69 @@ export function SmallCouncil() {
         </div>
       </aside>
 
-      {/* Main Council Chamber */}
+      {/* Main Council / Moot Chamber */}
       <main className="rk-council-main">
         {!activeSession ? (
           <div className="rk-empty">
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: 18 }}>The Council Table Awaits</div>
-            <p style={{ maxWidth: 420, fontSize: 13 }}>
-              Convene six distinct cognitive lenses—creative, systems, analytical, skeptical, first-principles, and synthesis—wired straight into your archive.
+            <div style={{ fontFamily: 'var(--font-display)', fontSize: 18 }}>The Council Desk Awaits</div>
+            <p style={{ maxWidth: 440, fontSize: 13 }}>
+              Stress-test any thesis across six cognitive lenses or switch to <strong>Debate / Moot Prep</strong> for Proposition vs. Opposition case-building wired directly to your archive.
             </p>
             <button type="button" className="rk-btn rk-btn-primary" onClick={handleCollideRandom}>
-              <Dices size={14} /> Start Cross-Domain Collision
+              <Dices size={14} /> Start Cross-Collision
             </button>
           </div>
         ) : (
           <div className="rk-council-inner">
-            {/* Session Header Banner */}
+            {/* Executive Session Banner */}
             <section className="rk-council-banner">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                 <input
                   type="text"
                   value={activeSession.title}
                   onChange={(e) => updateSession({ title: e.target.value })}
                   className="rk-title-input"
-                  style={{ fontSize: 21 }}
-                  placeholder="Session title…"
+                  style={{ fontSize: 21, flex: 1, minWidth: 220 }}
+                  placeholder="Session title or motion…"
                 />
-                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                  <button
-                    type="button"
-                    className="rk-btn"
-                    title="Shuffle prompt variations across all 6 seats"
-                    onClick={() => updateSession({ promptSeed: (activeSession.promptSeed || 0) + 1 })}
-                  >
-                    <RefreshCw size={13.5} /> Rotate Prompts
-                  </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+                  <div className="rk-seg" role="tablist" aria-label="Council mode">
+                    <button
+                      type="button"
+                      className={mode === 'council' ? 'active' : ''}
+                      onClick={() => updateSession({ mode: 'council' })}
+                    >
+                      6-Lens Council
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-mode-moot"
+                      className={mode === 'moot' ? 'active' : ''}
+                      onClick={() => updateSession({ mode: 'moot' })}
+                    >
+                      <Scale size={12} /> Debate / Moot
+                    </button>
+                  </div>
+                  {mode === 'council' ? (
+                    <button
+                      type="button"
+                      className="rk-btn"
+                      title="Shuffle prompt variations across all 6 seats"
+                      onClick={() => updateSession({ promptSeed: (activeSession.promptSeed || 0) + 1 })}
+                    >
+                      <RefreshCw size={13} /> Rotate
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      id="btn-pull-authorities"
+                      className="rk-btn rk-btn-bronze"
+                      title="Auto-pull relevant Scrolls and contradictions matching your motion"
+                      onClick={handlePullAuthorities}
+                    >
+                      <Wand2 size={13} /> Pull Authorities
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="rk-btn-icon"
@@ -267,100 +412,142 @@ export function SmallCouncil() {
               <textarea
                 value={activeSession.question || ''}
                 onChange={(e) => updateSession({ question: e.target.value })}
-                placeholder="State the central dilemma, creative premise, or analytical thesis to interrogate…"
+                placeholder={
+                  mode === 'moot'
+                    ? 'Enter the motion or legal issue (e.g., “This House regrets the doctrine of…” or “Does Article 2 apply to…”)…'
+                    : 'State the central dilemma, research thesis, or premise to stress-test…'
+                }
                 rows={2}
-                style={{ fontSize: 14, lineHeight: 1.5, background: 'rgba(12, 9, 8, 0.55)' }}
+                style={{ fontSize: 14, lineHeight: 1.5, background: 'rgba(12, 9, 8, 0.58)' }}
               />
 
-              {/* Attached Focus Scrolls */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 10.5, letterSpacing: '0.11em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                  Focus Scrolls:
-                </span>
-                {focusNotes.map((fn) => (
-                  <span key={fn.id} className="rk-chip" style={{ borderColor: 'var(--border-strong)', color: 'var(--bronze-light)' }}>
-                    <button type="button" onClick={() => openNote(fn.id)}>{fn.title}</button>
-                    <button
-                      type="button"
-                      onClick={() => updateSession({ focusNoteIds: (activeSession.focusNoteIds || []).filter((id) => id !== fn.id) })}
-                    >
-                      <X size={11} />
-                    </button>
+              {/* Attached Focus Scrolls & Progress */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                    {mode === 'moot' ? 'Authorities:' : 'Focus Scrolls:'}
                   </span>
-                ))}
-                <select
-                  value={addFocusId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    if (id && !(activeSession.focusNoteIds || []).includes(id)) {
-                      updateSession({ focusNoteIds: [...(activeSession.focusNoteIds || []), id] });
-                    }
-                    setAddFocusId('');
-                  }}
-                  style={{ fontSize: 11.5, padding: '3px 7px' }}
-                >
-                  <option value="">+ Attach scroll…</option>
-                  {notes
-                    .filter((n) => !(activeSession.focusNoteIds || []).includes(n.id))
-                    .map((n) => (
-                      <option key={n.id} value={n.id}>{n.title}</option>
-                    ))}
-                </select>
+                  {focusNotes.map((fn) => (
+                    <span key={fn.id} className="rk-chip" style={{ borderColor: 'var(--border-strong)', color: 'var(--bronze-light)' }}>
+                      <button type="button" onClick={() => openNote(fn.id)}>{fn.title}</button>
+                      <button
+                        type="button"
+                        onClick={() => updateSession({ focusNoteIds: (activeSession.focusNoteIds || []).filter((id) => id !== fn.id) })}
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                  <select
+                    value={addFocusId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      if (id && !(activeSession.focusNoteIds || []).includes(id)) {
+                        updateSession({ focusNoteIds: [...(activeSession.focusNoteIds || []), id] });
+                      }
+                      setAddFocusId('');
+                    }}
+                    style={{ fontSize: 11.5, padding: '3px 7px' }}
+                  >
+                    <option value="">+ Attach scroll…</option>
+                    {notes
+                      .filter((n) => !(activeSession.focusNoteIds || []).includes(n.id))
+                      .map((n) => (
+                        <option key={n.id} value={n.id}>{n.title}</option>
+                      ))}
+                  </select>
+                </div>
+                <span className="rk-chip rk-chip-mono" style={{ fontSize: 10.5 }}>
+                  {completedCount}/{mode === 'moot' ? 4 : 6} filled
+                </span>
               </div>
             </section>
 
-            {/* Six Council Seats Grid */}
-            <section className="rk-seats-grid">
-              {COUNCIL_SEATS.map((seat) => {
-                const info = seatPrompts[seat.id] || { prompt: seat.prompts[0] };
-                const busy = aiBusySeat === seat.id;
-                return (
-                  <div key={seat.id} className="rk-seat-card">
-                    <div className="rk-seat-header">
-                      <div>
-                        <div className="rk-seat-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <span className="rk-domain-dot" style={{ background: seat.color }} />
-                          {seat.title}
-                        </div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{seat.lens}</div>
+            {/* Either 6-Lens Council OR Debate / Moot Prep Board */}
+            {mode === 'moot' ? (
+              <section className="rk-seats-grid">
+                {MOOT_PANELS.map((panel) => (
+                  <div
+                    key={panel.key}
+                    className="rk-seat-card rk-accent-card"
+                    style={{ '--card-accent': panel.accent }}
+                  >
+                    <div>
+                      <div className="rk-seat-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                        <span className="rk-domain-dot" style={{ background: panel.accent }} />
+                        {panel.title}
                       </div>
-                      <button
-                        type="button"
-                        className="rk-btn"
-                        style={{ padding: '4px 8px', fontSize: 11 }}
-                        disabled={busy}
-                        title="Generate seat perspective via optional BYO-LLM key"
-                        onClick={() => handleAskAI(seat)}
-                      >
-                        {busy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} style={{ color: 'var(--bronze)' }} />}
-                        {busy ? 'Thinking' : 'Ask AI'}
-                      </button>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{panel.subtitle}</div>
                     </div>
-
-                    <div className="rk-seat-prompt" style={{ borderLeftColor: seat.color }}>
-                      {info.prompt}
-                    </div>
-
                     <textarea
                       className="rk-seat-textarea"
-                      value={activeSession.entries?.[seat.id] || ''}
-                      onChange={(e) => updateEntry(seat.id, e.target.value)}
-                      placeholder={`Record the ${seat.lens.toLowerCase()} response…`}
+                      style={{ minHeight: 165 }}
+                      value={activeSession.moot?.[panel.key] || ''}
+                      onChange={(e) => updateMoot(panel.key, e.target.value)}
+                      placeholder={panel.placeholder}
                     />
                   </div>
-                );
-              })}
-            </section>
+                ))}
+              </section>
+            ) : (
+              <section className="rk-seats-grid">
+                {COUNCIL_SEATS.map((seat) => {
+                  const info = seatPrompts[seat.id] || { prompt: seat.prompts[0] };
+                  const busy = aiBusySeat === seat.id;
+                  return (
+                    <div
+                      key={seat.id}
+                      className="rk-seat-card rk-accent-card"
+                      style={{ '--card-accent': seat.color }}
+                    >
+                      <div className="rk-seat-header">
+                        <div>
+                          <div className="rk-seat-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <span className="rk-domain-dot" style={{ background: seat.color }} />
+                            {seat.title}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{seat.lens}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="rk-btn"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          disabled={busy}
+                          title="Generate seat perspective via optional BYO-LLM key"
+                          onClick={() => handleAskAI(seat)}
+                        >
+                          {busy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} style={{ color: 'var(--bronze)' }} />}
+                          {busy ? 'Thinking' : 'Ask AI'}
+                        </button>
+                      </div>
+
+                      <div className="rk-seat-prompt" style={{ borderLeftColor: seat.color }}>
+                        {info.prompt}
+                      </div>
+
+                      <textarea
+                        className="rk-seat-textarea"
+                        value={activeSession.entries?.[seat.id] || ''}
+                        onChange={(e) => updateEntry(seat.id, e.target.value)}
+                        placeholder={`Record the ${seat.lens.toLowerCase()} response…`}
+                      />
+                    </div>
+                  );
+                })}
+              </section>
+            )}
 
             {/* Sovereign Synthesis & Seal as Decree */}
             <section className="rk-council-banner" style={{ borderColor: 'var(--border-strong)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontFamily: 'var(--font-display)', fontSize: 15, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--bronze-light)' }}>
-                    Sovereign Synthesis
+                    {mode === 'moot' ? 'Final Verdict & Speech Summary' : 'Sovereign Synthesis'}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Distill the clash of six seats into a single enduring Decree linked directly to your archive.
+                    {mode === 'moot'
+                      ? 'Seal your finished brief as a linked Decree in your archive.'
+                      : 'Distill the clash of six seats into a single enduring Decree linked directly to your archive.'}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -377,7 +564,7 @@ export function SmallCouncil() {
                 value={activeSession.synthesis || ''}
                 onChange={(e) => updateSession({ synthesis: e.target.value })}
                 rows={4}
-                placeholder="Write the synthesized conviction, decision rule, or creative breakthrough…"
+                placeholder="Write the final holding, judge-ready conclusion, or core synthesis…"
                 style={{ fontFamily: 'var(--font-serif)', fontSize: 17, lineHeight: 1.58, background: 'rgba(12, 9, 8, 0.55)' }}
               />
 

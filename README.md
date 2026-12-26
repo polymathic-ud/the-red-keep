@@ -87,36 +87,24 @@ A three-column Second-Brain editor built for atomic thinking and refactoring.
   - **Files:** Drag-and-drop attachment zone and list for PDFs, images, audio, and docs attached to the active Scroll (**View / Play / Save / Delete**).
   - **History:** Automatic timestamped revision snapshots saved in IndexedDB with 1-click **Restore**.
 
-### 3. The Small Council (Dialectical Brainstormer)
-Six specialized thinking lenses that pull live context—contradictions, closest neighbors, and distant cross-domain Scrolls—directly from your vault:
-- **Master of Whispers** *(Creative & Lateral)* — forced cross-domain analogies & inversions.
-- **Hand of the King** *(Systems & Strategy)* — feedback loops, leverage points & second-order effects.
-- **Grand Maester** *(Analytical & Evidence)* — base rates, falsifiability & closest-neighbor contrast.
-- **Lord Commander** *(Critical & Skeptic)* — steelmans vault contradictions & runs pre-mortems.
-- **Master of Laws** *(First Principles)* — strips jargon down to bedrock axioms.
-- **Master of Coin** *(Synthesis & Action)* — trade-offs & reversible 48-hour experiments.
+### 3. The Small Council (6-Lens Dialectical Desk & Debate / Moot Prep)
+Switch seamlessly between two modes:
+- **6-Lens Council:** Six thinking lenses (*Master of Whispers*, *Hand of the King*, *Grand Maester*, *Lord Commander*, *Master of Laws*, *Master of Coin*) pulling live contradictions, closest neighbors, and distant cross-domain Scrolls from your vault (plus optional BYO-LLM **Ask AI**).
+- **Debate / Moot Prep:** Four-quadrant competitive debate & moot court board (*Framing, Definitions & Burden*, *Proposition / Government Case*, *Opposition / Rebuttal & Counter-Case*, *Weighing & Judge Ballot*). Click **`Pull Authorities`** to auto-pull matching `[[Scroll]]` citations and detected contradictions directly from your vault, then **`Compile Draft`** or **`Seal as Decree`**.
 
-Workflow:
-1. Click **Convene Session** (or **Random Cross-Collision** to collide two distant Chambers).
-2. Attach one or more **Focus Scrolls** and enter your central question.
-3. Click **Rotate Prompts** for fresh variations, or **Ask AI** if you configured your own API key in **Settings → AI Bridge**.
-4. Click **Compile Draft** to synthesize offline, then **Seal as Decree** to create a new linked **Decree** wired with `derives_from` edges to every Focus Scroll.
-
-### 4. The War Table (Spatial Thinking Canvas)
-An infinite pan/zoom carved-slate spatial board for mapping essays, product strategy, and root-cause arguments.
+### 4. The War Table (Spatial Argument & Evidence Map)
+An infinite pan/zoom carved-slate spatial board for mapping essays, legal authorities, strategy, and root-cause clashes.
 - Switch or create multiple saved **War Maps**.
-- Add **Vault Scroll cards**, editable **Claim cards**, and labeled **Region frames**.
-- Draw directional **typed SVG connectors** between cards (click the link icon on card A, then click card B).
-- **Edit connectors:** **Click** any connector label to cycle its relationship type (`supports → contradicts → inspires → derives_from → analogizes → questions`); **`Shift + Click`** a connector label to remove it.
-- **Compile:** Topologically gathers regions, cards, and relationships into a structured new Markdown Scroll in your Codex.
-- **Mouse controls:** Drag empty board to pan · Scroll wheel to zoom · Drag cards/frames to move · **Double-click** a Vault Scroll card to open it in The Codex · Reset button fits the map to view.
+- Add **Vault Scroll cards**, **Claim / Contention cards**, **`§ Authority / Citation` cards** (for cases, statutes, treaties, or empirical studies), and labeled **Region frames**.
+- Draw directional **typed SVG connectors** between cards (click the link icon on card A, then click card B). **Click** a label to cycle relation type; **`Shift + Click`** to remove.
+- **Compile:** Gathers regions, cards, and relationships into a structured new Markdown Scroll in your Codex.
 
-### 5. Archive & Forge (Pipeline, Table & Diagnostics)
-- **Vault Analytics Bar:** Live **Total Words**, **Avg Links / Scroll**, **Stored Files**, and **Last Backup** reminder (click to open **Settings → Vault I/O**).
+### 5. Archive & Forge (Research Command Header, Sources Index & Pipeline)
+- **Research Command Header:** Live **Total Words**, **Sources Cited** (click to jump straight to the Citations Index), **Avg Links / Scroll**, **Active Tensions**, **Stored Files**, and **Last Backup**.
 - **Pipeline:** 4-column Zettelkasten Kanban (*Whisper* → *Scroll* → *Tome* → *Decree*) with 1-click **Promote** buttons.
-- **Ledger Table:** Searchable, Chamber/Stage-filterable table of every Scroll with inline Stage dropdowns and Move-to-Trash buttons.
-- **Diagnostics & Hubs:** **Crown Hubs** ranked strictly by PageRank centrality, **Un-forged `[[Links]]`** with 1-click **Forge Scroll**, **Dialectical Tensions** with 1-click **Resolve in Council**, and **Unlinked Orphans**.
-- **Synthesis Queue:** Prioritizes older or under-linked Whispers and Scrolls ready to refine or promote.
+- **Ledger Table:** Searchable, **Room → Area → Stage** filterable table with inline dropdowns for bulk organization.
+- **Sources & Citations Index:** Lists every Scroll with a `Source` citation (cases, treaties, papers, books) with 1-click **Copy Cite**.
+- **Diagnostics & Review:** **Crown Hubs** (PageRank), **Un-forged Links**, **Dialectical Tensions**, **Orphans**, and **Spaced Synthesis Queue**.
 
 ### 6. The Oracle (Converse with the Collective Repo)
 A dedicated 3-column conversational workspace grounded directly in your entire archive—every Scroll, extracted PDF `Page N` chunk, tag, and typed graph relationship.

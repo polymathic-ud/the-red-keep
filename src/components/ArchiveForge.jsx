@@ -30,11 +30,28 @@ export function ArchiveForge() {
     showToast,
   } = useVault();
 
-  const [tab, setTab] = useState('pipeline'); // pipeline | ledger | diagnostics | review
+  const [tab, setTab] = useState('pipeline'); // pipeline | ledger | sources | diagnostics | review
   const [ledgerQuery, setLedgerQuery] = useState('');
   const [ledgerDomain, setLedgerDomain] = useState('all');
+  const [ledgerArea, setLedgerArea] = useState('all');
   const [ledgerMaturity, setLedgerMaturity] = useState('all');
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
+
+  const sourcedNotes = useMemo(
+    () =>
+      notes
+        .filter((n) => (n.source || '').trim().length > 0)
+        .sort((a, b) => (a.source || '').localeCompare(b.source || '')),
+    [notes]
+  );
+
+  const availableLedgerAreas = useMemo(() => {
+    if (ledgerDomain === 'all') {
+      return Array.from(new Set(notes.map((n) => n.area).filter(Boolean))).sort();
+    }
+    const dom = domains.find((d) => d.id === ledgerDomain);
+    return Array.from(new Set([...(dom?.areas || []), ...notes.filter((n) => n.domainId === ledgerDomain).map((n) => n.area).filter(Boolean)])).sort();
+  }, [ledgerDomain, domains, notes]);
 
   const vaultStats = useMemo(() => {
     let totalWords = 0;
@@ -48,10 +65,12 @@ export function ArchiveForge() {
     return notes
       .filter((n) => {
         if (ledgerDomain !== 'all' && n.domainId !== ledgerDomain) return false;
+        if (ledgerArea !== 'all' && (n.area || '') !== ledgerArea) return false;
         if (ledgerMaturity !== 'all' && n.maturity !== ledgerMaturity) return false;
         if (q) {
           return (
             n.title.toLowerCase().includes(q) ||
+            (n.area || '').toLowerCase().includes(q) ||
             (n.tags || []).some((t) => t.toLowerCase().includes(q)) ||
             (n.source || '').toLowerCase().includes(q)
           );
@@ -59,7 +78,7 @@ export function ArchiveForge() {
         return true;
       })
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  }, [notes, ledgerQuery, ledgerDomain, ledgerMaturity]);
+  }, [notes, ledgerQuery, ledgerDomain, ledgerArea, ledgerMaturity]);
 
   const byStage = useMemo(() => {
     const map = Object.fromEntries(MATURITY_STAGES.map((m) => [m.id, []]));
@@ -98,35 +117,34 @@ export function ArchiveForge() {
 
   return (
     <div className="rk-archive-scroll">
-      <div style={{ maxWidth: 1220, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {/* Vault Analytics Pulse Bar */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-            gap: 10,
-          }}
-        >
-          <div className="rk-panel-card" style={{ padding: '12px 14px', gap: 2 }}>
-            <span style={{ fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Total Words</span>
-            <strong style={{ fontFamily: 'var(--font-display)', fontSize: 19, color: 'var(--text-primary)' }}>{vaultStats.totalWords.toLocaleString()}</strong>
+      <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* Research & Vault Command Pulse Bar */}
+        <div className="rk-stat-strip">
+          <div className="rk-stat-tile">
+            <span>Total Words</span>
+            <strong>{vaultStats.totalWords.toLocaleString()}</strong>
           </div>
-          <div className="rk-panel-card" style={{ padding: '12px 14px', gap: 2 }}>
-            <span style={{ fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Avg Links / Scroll</span>
-            <strong style={{ fontFamily: 'var(--font-display)', fontSize: 19, color: 'var(--bronze-light)' }}>{vaultStats.avgLinks}</strong>
+          <button type="button" className="rk-stat-tile" onClick={() => setTab('sources')}>
+            <span>Sources Cited</span>
+            <strong style={{ color: 'var(--bronze-light)' }}>{sourcedNotes.length}</strong>
+          </button>
+          <div className="rk-stat-tile">
+            <span>Avg Links / Scroll</span>
+            <strong>{vaultStats.avgLinks}</strong>
           </div>
-          <div className="rk-panel-card" style={{ padding: '12px 14px', gap: 2 }}>
-            <span style={{ fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Stored Files</span>
-            <strong style={{ fontFamily: 'var(--font-display)', fontSize: 19, color: 'var(--text-primary)' }}>{attachmentMeta.length}</strong>
+          <button type="button" className="rk-stat-tile" onClick={() => setTab('diagnostics')}>
+            <span>Active Tensions</span>
+            <strong style={{ color: vaultIndex.contradictions.length ? '#df8078' : 'var(--text-primary)' }}>
+              {vaultIndex.contradictions.length}
+            </strong>
+          </button>
+          <div className="rk-stat-tile">
+            <span>Stored Files</span>
+            <strong>{attachmentMeta.length}</strong>
           </div>
-          <button
-            type="button"
-            className="rk-panel-card"
-            style={{ padding: '12px 14px', gap: 2, textAlign: 'left', cursor: 'pointer' }}
-            onClick={() => openSettings('vault')}
-          >
-            <span style={{ fontSize: 10, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>Last Backup</span>
-            <strong style={{ fontFamily: 'var(--font-display)', fontSize: 14.5, color: vaultStats.lastBackup ? 'var(--sage)' : '#df8078' }}>
+          <button type="button" className="rk-stat-tile" onClick={() => openSettings('vault')}>
+            <span>Last Backup</span>
+            <strong style={{ fontSize: 14.5, color: vaultStats.lastBackup ? 'var(--sage)' : '#df8078' }}>
               {vaultStats.lastBackup ? formatRelativeTime(vaultStats.lastBackup) : 'Export Now →'}
             </strong>
           </button>
@@ -141,11 +159,14 @@ export function ArchiveForge() {
             <button type="button" className={tab === 'ledger' ? 'active' : ''} onClick={() => setTab('ledger')}>
               Ledger Table
             </button>
+            <button type="button" id="btn-tab-sources" className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}>
+              Sources &amp; Citations ({sourcedNotes.length})
+            </button>
             <button type="button" className={tab === 'diagnostics' ? 'active' : ''} onClick={() => setTab('diagnostics')}>
-              Diagnostics &amp; Hubs
+              Diagnostics
             </button>
             <button type="button" className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
-              Synthesis Queue ({reviewQueue.length})
+              Review ({reviewQueue.length})
             </button>
           </div>
 
@@ -154,13 +175,78 @@ export function ArchiveForge() {
               {vaultIndex.orphans.length} orphan{vaultIndex.orphans.length === 1 ? '' : 's'}
             </span>
             <span className="rk-chip rk-chip-mono" style={{ color: vaultIndex.brokenLinks.length ? '#df8078' : 'var(--text-muted)' }}>
-              {vaultIndex.brokenLinks.length} un-forged link{vaultIndex.brokenLinks.length === 1 ? '' : 's'}
+              {vaultIndex.brokenLinks.length} un-forged
             </span>
             <span className="rk-chip rk-chip-mono" style={{ color: 'var(--bronze-light)' }}>
               {vaultIndex.contradictions.length} tension{vaultIndex.contradictions.length === 1 ? '' : 's'}
             </span>
           </div>
         </div>
+
+        {/* Sources & Legal/Academic Citation Index */}
+        {tab === 'sources' && (
+          <section className="rk-panel-card" style={{ gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div className="rk-section-title" style={{ margin: 0 }}>
+                Citations &amp; Primary Sources Index ({sourcedNotes.length})
+              </div>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                Add a <code>Source</code> line in any Scroll to index cases, treaties, papers, and books here.
+              </span>
+            </div>
+            {sourcedNotes.length === 0 ? (
+              <div className="rk-empty" style={{ padding: 28, fontSize: 13 }}>
+                No citations recorded yet. Fill in the Source field on any Scroll (or import a PDF).
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {sourcedNotes.map((n) => {
+                  const dom = domainMap.get(n.domainId);
+                  const where = [dom?.name, n.area].filter(Boolean).join(' / ');
+                  const fullCite = `${n.title} — ${n.source}${where ? ` (${where})` : ''}`;
+                  return (
+                    <div
+                      key={n.id}
+                      className="rk-link-card"
+                      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <button
+                          type="button"
+                          style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)', textAlign: 'left' }}
+                          onClick={() => openNote(n.id)}
+                        >
+                          {n.title}
+                        </button>
+                        <div style={{ fontSize: 12, color: 'var(--bronze-light)', fontFamily: 'var(--font-serif)', fontStyle: 'italic', marginTop: 1 }}>
+                          {n.source}
+                        </div>
+                        {where && (
+                          <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 2 }}>{where}</div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="rk-btn"
+                        style={{ padding: '4px 9px', fontSize: 11, flexShrink: 0 }}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(fullCite);
+                            showToast('Copied formatted citation');
+                          } catch {
+                            showToast('Copy unavailable in this browser context', 'warn');
+                          }
+                        }}
+                      >
+                        Copy Cite
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Searchable Ledger Table */}
         {tab === 'ledger' && (
@@ -170,15 +256,27 @@ export function ArchiveForge() {
                 <Search size={13.5} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-faint)' }} />
                 <input
                   type="text"
-                  placeholder="Search title, #tag, or source…"
+                  placeholder="Search title, area, #tag, or citation…"
                   value={ledgerQuery}
                   onChange={(e) => setLedgerQuery(e.target.value)}
                   style={{ width: '100%', paddingLeft: 30, fontSize: 12.5 }}
                 />
               </div>
-              <select value={ledgerDomain} onChange={(e) => setLedgerDomain(e.target.value)} style={{ fontSize: 12, padding: '6px 8px' }}>
-                <option value="all">All Chambers</option>
+              <select
+                value={ledgerDomain}
+                onChange={(e) => { setLedgerDomain(e.target.value); setLedgerArea('all'); }}
+                style={{ fontSize: 12, padding: '6px 8px' }}
+              >
+                <option value="all">All Rooms</option>
                 {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              <select
+                value={ledgerArea}
+                onChange={(e) => setLedgerArea(e.target.value)}
+                style={{ fontSize: 12, padding: '6px 8px' }}
+              >
+                <option value="all">All Areas</option>
+                {availableLedgerAreas.map((a) => <option key={a} value={a}>{a}</option>)}
               </select>
               <select value={ledgerMaturity} onChange={(e) => setLedgerMaturity(e.target.value)} style={{ fontSize: 12, padding: '6px 8px' }}>
                 <option value="all">All Stages</option>

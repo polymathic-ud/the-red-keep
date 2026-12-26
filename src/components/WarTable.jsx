@@ -6,6 +6,7 @@ import {
   Link2,
   Plus,
   RotateCcw,
+  Scale,
   StickyNote,
   Trash2,
   X,
@@ -16,10 +17,9 @@ import { createId, EDGE_TYPE_MAP, EDGE_TYPES, stripMarkdownExcerpt } from '../db
 import { useVault } from '../state/VaultContext';
 
 /**
- * The War Table — Infinite pan/zoom spatial thinking canvas over our carved
- * smoked-slate & bronze topographic map table.
- * Place Vault Notes, Sticky Claims, and Section Frames; draw typed directional
- * relationships; compile the entire spatial map into a structured Markdown Scroll.
+ * The War Table — Infinite pan/zoom spatial argument & evidence map over carved
+ * smoked-slate & bronze. Place Vault Scrolls, Claims, Legal/Research Authorities,
+ * and Region frames; connect with typed edges; compile straight to a Scroll.
  */
 export function WarTable() {
   const {
@@ -91,13 +91,31 @@ export function WarTable() {
     const node = {
       id: createId('wn'),
       kind: 'claim',
-      title: 'Claim / Tension',
-      body: 'Write a crisp hypothesis, question, or structural rule…',
-      color: '#c89b5a',
+      title: 'Claim / Contention',
+      body: 'Write a crisp argument, rebuttal, or testable hypothesis…',
+      color: '#c95c48',
       x: Math.round(c.x),
       y: Math.round(c.y),
-      width: 215,
-      height: 108,
+      width: 220,
+      height: 112,
+    };
+    patchMap((m) => ({ ...m, nodes: [...(m.nodes || []), node] }));
+    setSelectedId(node.id);
+  };
+
+  const addAuthorityCard = () => {
+    if (!activeMap) return;
+    const c = getWorldCenter();
+    const node = {
+      id: createId('wn'),
+      kind: 'claim',
+      title: '§ Authority / Citation',
+      body: 'Case, statute, treaty article, or empirical study + pinpoint page…',
+      color: '#e0bb80',
+      x: Math.round(c.x + 24),
+      y: Math.round(c.y + 18),
+      width: 228,
+      height: 112,
     };
     patchMap((m) => ({ ...m, nodes: [...(m.nodes || []), node] }));
     setSelectedId(node.id);
@@ -312,6 +330,9 @@ export function WarTable() {
           </select>
           <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={addClaimCard}>
             <StickyNote size={12.5} /> Claim
+          </button>
+          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5, color: 'var(--bronze-light)' }} title="Add case, statute, treaty, or research citation card" onClick={addAuthorityCard}>
+            <Scale size={12.5} /> Authority
           </button>
           <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={addFrame}>
             <Frame size={12.5} /> Region

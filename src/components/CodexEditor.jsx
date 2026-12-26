@@ -655,6 +655,27 @@ export function CodexEditor() {
                 </button>
                 <button
                   type="button"
+                  id="btn-copy-cite"
+                  className="rk-btn-icon"
+                  title="Copy formatted citation (Title — Source · Room / Area)"
+                  onClick={async () => {
+                    const dom = domainMap.get(activeNote.domainId);
+                    const where = [dom?.name, activeNote.area].filter(Boolean).join(' / ');
+                    const cite = activeNote.source
+                      ? `${activeNote.title} — ${activeNote.source}${where ? ` (${where})` : ''}`
+                      : `[[${activeNote.title}]]${where ? ` (${where})` : ''}`;
+                    try {
+                      await navigator.clipboard.writeText(cite);
+                      showToast(`Copied citation: ${cite.slice(0, 48)}${cite.length > 48 ? '…' : ''}`);
+                    } catch {
+                      showToast('Citation ready — copy from Source field');
+                    }
+                  }}
+                >
+                  <Quote size={13.5} />
+                </button>
+                <button
+                  type="button"
                   className="rk-btn-icon"
                   title="Export this scroll as Markdown (.md)"
                   onClick={() => {

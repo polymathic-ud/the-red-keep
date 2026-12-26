@@ -785,10 +785,10 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     }
   });
 
-  // Side recessed sandstone curtain walls & upper gallery balustrades
+  // Side recessed sandstone curtain walls & upper gallery balustrades (sealed to ceiling)
   for (const side of [-1, 1]) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 19, 52), wallMat);
-    wall.position.set(side * (colX + 4.0), 9.5, 0);
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 26, 54), wallMat);
+    wall.position.set(side * (colX + 4.0), 13.0, 0);
     scene.add(wall);
 
     const gallery = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.85, 50), darkStoneMat);
@@ -796,12 +796,75 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     scene.add(gallery);
   }
 
+  // Subtle dark cathedral timber-and-stone ceiling slab enclosing the vault overhead
+  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x160f0c, roughness: 0.94, metalness: 0.08 });
+  disposables.push(ceilingMat);
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(44, 54), ceilingMat);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.set(0, 24.4, 0);
+  scene.add(ceiling);
+
+  // Corner stone buttresses sealing all 4 wall intersections
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const corner = new THREE.Mesh(new THREE.BoxGeometry(3.2, 26, 3.2), darkStoneMat);
+      corner.position.set(sx * (colX + 3.2), 13.0, sz * 23.8);
+      scene.add(corner);
+    }
+  }
+
   // ===== 4. Commanding Back Apse Wall & Giant Stained-Glass Rose Window =====
   const apseWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
   apseWall.position.set(0, 12.5, -24.6);
   scene.add(apseWall);
 
-  // Two monumental buttress pilasters framing the rose window
+  // Monumental South Entrance Wall with Oak & Iron Great Hall Double Doors (encloses 360° view!)
+  const southWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
+  southWall.position.set(0, 12.5, 25.0);
+  scene.add(southWall);
+
+  const doorOakMat = new THREE.MeshStandardMaterial({ color: 0x2c1b13, roughness: 0.86, metalness: 0.12 });
+  disposables.push(doorOakMat);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(7.2, 10.6, 1.4), darkStoneMat);
+  doorFrame.position.set(0, 5.3, 23.7);
+  scene.add(doorFrame);
+
+  for (const side of [-1, 1]) {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(2.85, 9.2, 0.45), doorOakMat);
+    leaf.position.set(side * 1.48, 4.6, 23.3);
+    scene.add(leaf);
+
+    // Forged iron strap hinges across the Great Doors
+    for (const hy of [2.1, 4.8, 7.5]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.12), ironMat);
+      strap.position.set(side * 1.48, hy, 23.02);
+      scene.add(strap);
+    }
+
+    // Bronze ring knocker
+    const knocker = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.06, 6, 16), goldMat);
+    knocker.position.set(side * 0.55, 4.1, 22.95);
+    scene.add(knocker);
+
+    // Flanking stone pilasters & banners on the south entrance wall
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(2.0, 24, 2.4), darkStoneMat);
+    sp.position.set(side * 7.8, 12.0, 23.6);
+    scene.add(sp);
+  }
+
+  // Upper South Rose Window so spinning 180° looks equally regal
+  const southRose = new THREE.Mesh(
+    new THREE.CircleGeometry(3.8, 36),
+    new THREE.MeshBasicMaterial({ map: roseTex })
+  );
+  southRose.position.set(0, 15.8, 23.6);
+  southRose.rotation.y = Math.PI;
+  scene.add(southRose);
+  const southRoseRim = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.28, 8, 36), darkStoneMat);
+  southRoseRim.position.set(0, 15.8, 23.45);
+  scene.add(southRoseRim);
+
+  // Two monumental buttress pilasters framing the north rose window
   for (const side of [-1, 1]) {
     const pil = new THREE.Mesh(new THREE.BoxGeometry(2.4, 25, 2.8), darkStoneMat);
     pil.position.set(side * 7.8, 12.5, -23.4);

@@ -62,15 +62,15 @@ export function ThroneHall3D({
     stateRef.current.autoDrift = autoDrift;
   }, [selectedId, showLabels, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, autoDrift]);
 
-  // Smooth camera preset transitions framed inside the Great Hall
+  // Smooth camera preset transitions framed strictly inside the Great Hall
   useEffect(() => {
     if (!cameraPreset) return;
     if (cameraPreset.mode === 'nave') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 5.2, 23.6);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.8, -5.0);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 5.2, 21.2);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.6, -4.5);
     } else if (cameraPreset.mode === 'top') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 31.5, 4.5);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 1.0, -1.0);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 21.6, 5.2);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 1.2, -1.2);
     } else if (cameraPreset.mode === 'throne') {
       stateRef.current.camTargetPos = new THREE.Vector3(7.4, 4.2, 10.6);
       stateRef.current.camTargetLook = new THREE.Vector3(0, 3.6, -0.8);
@@ -153,15 +153,17 @@ export function ThroneHall3D({
     scene.fog = new THREE.FogExp2(0x110a08, 0.0175);
 
     const camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 150);
-    camera.position.set(0, 5.2, 23.6);
+    camera.position.set(0, 5.2, 21.2);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
-    controls.maxDistance = 38;
-    controls.minDistance = 5.2;
-    controls.maxPolarAngle = Math.PI / 2 - 0.03;
-    controls.target.set(0, 4.8, -5.0);
+    // Strictly lock zoom-out & orbit angle inside the enclosed Great Hall
+    controls.maxDistance = 23.5;
+    controls.minDistance = 5.0;
+    controls.minPolarAngle = 0.16;
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    controls.target.set(0, 4.6, -4.5);
     controls.update();
 
     // Stop camera glide whenever the user drags
@@ -371,6 +373,15 @@ export function ThroneHall3D({
         }
       }
       controls.update();
+
+      // Guarantee camera & orbit target can NEVER leave the Great Hall walls/ceiling
+      controls.target.x = Math.max(-8.0, Math.min(8.0, controls.target.x));
+      controls.target.y = Math.max(1.0, Math.min(10.5, controls.target.y));
+      controls.target.z = Math.max(-10.0, Math.min(10.0, controls.target.z));
+
+      camera.position.x = Math.max(-14.6, Math.min(14.6, camera.position.x));
+      camera.position.y = Math.max(1.4, Math.min(21.8, camera.position.y));
+      camera.position.z = Math.max(-20.8, Math.min(21.8, camera.position.z));
 
       // Flicker warm torchlight braziers & animated flame tongues
       for (const b of braziers) {

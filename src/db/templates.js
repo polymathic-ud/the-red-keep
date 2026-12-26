@@ -4,6 +4,141 @@
 
 export const SCROLL_TEMPLATES = [
   {
+    id: 'irac_brief',
+    name: 'IRAC Case Brief',
+    subtitle: 'Facts, Issue, Rule, Application, Holding & Ratio vs Obiter',
+    domainId: 'history',
+    maturity: 'scroll',
+    tags: ['case-brief', 'law'],
+    content: (title) => `# ${title}
+
+> **Citation:** *[Party v. Party], [Year] [Reporter] [Page]*
+> **Court / Bench:** 
+> **Procedural Posture:** 
+
+## Material Facts
+- 
+
+## Issue(s) Presented
+1. 
+
+## Rule / Governing Law
+- Statute / Treaty / Precedent: 
+- Legal Test / Elements: 
+
+## Application & Court's Reasoning
+- Majority analysis: 
+- Dissent / Concurrence: 
+
+## Holding & Conclusion
+- **Ratio Decidendi (binding):** 
+- **Obiter Dicta (persuasive):** 
+
+## Related Authorities
+- Follows / Affirms: 
+- Distinguishes / Overrules: 
+`,
+  },
+  {
+    id: 'statute_provision',
+    name: 'Statute / Treaty Provision',
+    subtitle: 'Text, elements, exceptions, travaux & interpretive tensions',
+    domainId: 'history',
+    maturity: 'scroll',
+    tags: ['statute', 'law'],
+    content: (title) => `# ${title}
+
+> **Instrument & Article:** 
+> **In Force / Jurisdiction:** 
+
+## Operative Text
+> 
+
+## Legal Elements & Triggers
+| Element | Threshold / Standard | Burden of Proof |
+|---|---|---|
+| 1. | | |
+| 2. | | |
+
+## Exceptions, Carve-Outs & Defences
+- 
+
+## Interpretive Context & Travaux Préparatoires
+- Plain meaning vs purposive reading: 
+
+## Key Judicial Interpretations
+- [[ ]]
+`,
+  },
+  {
+    id: 'debate_case',
+    name: 'Debate / Moot Case Brief',
+    subtitle: 'Motion, framing, Prop/Opp constructives, weighing & POI traps',
+    domainId: 'strategy',
+    maturity: 'scroll',
+    tags: ['debate', 'case'],
+    content: (title) => `# ${title}
+
+> **Motion:** *This House believes that…*
+> **Side:** Proposition (Gov) / Opposition
+
+## Framing, Definitions & Burden
+- **Status Quo / Problem:** 
+- **Metric / Judging Standard:** 
+
+## Constructive Arguments
+### 1. First Contention
+- **Claim:** 
+- **Warrant / Mechanism:** 
+- **Impact & Link to Authority:** 
+
+### 2. Second Contention
+- **Claim:** 
+- **Warrant / Mechanism:** 
+- **Impact & Link to Authority:** 
+
+## Pre-Empting Rebuttal & POI Traps
+| Opponent Attack | Direct Turn / Mitigation |
+|---|---|
+| | |
+
+## Comparative Weighing Matrix
+- **Magnitude / Scope:** 
+- **Probability / Plausibility:** 
+- **Reversibility / Timeframe:** 
+`,
+  },
+  {
+    id: 'literature_matrix',
+    name: 'Research Literature Note',
+    subtitle: 'Methodology, claims, evidence quality & counter-literature',
+    domainId: 'analytics',
+    maturity: 'scroll',
+    tags: ['research', 'source'],
+    content: (title) => `# ${title}
+
+> **Author(s) & Year:** 
+> **Venue / DOI / URL:** 
+> **Evidence Quality:** Primary / Meta-analysis / Theoretical / Commentary
+
+## Research Question & Methodology
+- 
+
+## Core Claims & Empirical Findings
+1. 
+2. 
+
+## Quotable Passages (with Page #)
+> "..." (p. )
+
+## Limitations & Counter-Literature
+- 
+
+## Links to My Thesis / Briefs
+- [[ ]]
+`,
+  },
+  {
     id: 'evergreen',
     name: 'Atomic Evergreen Tome',
     subtitle: 'One crisp, enduring idea in your own voice',

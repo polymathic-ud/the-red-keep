@@ -1622,20 +1622,67 @@ a:hover {
 }
 
 .rk-kanban-card {
-  background: var(--bg-surface);
+  background: linear-gradient(180deg, rgba(31, 25, 21, 0.94) 0%, rgba(22, 18, 15, 0.96) 100%);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
-  padding: 11px 12px;
+  padding: 12px 13px;
   text-align: left;
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-shadow: var(--shadow-inset-top), 0 3px 10px rgba(0, 0, 0, 0.24);
+  transition: border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .rk-kanban-card:hover {
   border-color: var(--border-strong);
-  background: var(--bg-elevated);
+  background: linear-gradient(180deg, rgba(39, 32, 27, 0.96) 0%, rgba(29, 24, 20, 0.98) 100%);
+  box-shadow: var(--shadow-inset-top), 0 8px 20px rgba(0, 0, 0, 0.36);
+  transform: translateY(-1px);
+}
+
+.rk-accent-card {
+  border-top: 2px solid var(--card-accent, var(--bronze));
+}
+
+.rk-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+}
+
+.rk-stat-tile {
+  background: linear-gradient(180deg, rgba(28, 22, 19, 0.94) 0%, rgba(19, 15, 13, 0.96) 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  box-shadow: var(--shadow-inset-top), 0 4px 14px rgba(0, 0, 0, 0.26);
+  transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+button.rk-stat-tile:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.rk-stat-tile span {
+  font-size: 9.5px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rk-stat-tile strong {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.2;
 }
 
 .rk-diag-grid {
@@ -1645,13 +1692,14 @@ a:hover {
 }
 
 .rk-panel-card {
-  background: var(--bg-chamber);
-  border: 1px solid var(--border-hairline);
+  background: linear-gradient(180deg, rgba(25, 20, 17, 0.94) 0%, rgba(18, 14, 12, 0.96) 100%);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: var(--shadow-inset-top), 0 6px 18px rgba(0, 0, 0, 0.28);
 }
 
 /* ==========================================================================
@@ -1904,6 +1952,7 @@ a:hover {
   margin-right: auto;
   background: linear-gradient(180deg, rgba(28, 22, 19, 0.95) 0%, rgba(20, 16, 14, 0.95) 100%);
   border-color: var(--border-subtle);
+  border-left: 2.5px solid var(--bronze);
 }
 
 .rk-oracle-msg-meta {

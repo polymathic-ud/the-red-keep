@@ -17,9 +17,9 @@ import { ThroneCrest, WaxSealIcon } from './Icons';
 
 const STARTER_PROMPTS = [
   'Summarize everything in my collective vault',
+  'Steelman both Proposition & Opposition sides of my core claims',
   'Where do my Scrolls contradict or challenge each other?',
-  'What are the strongest central themes and hubs across my archive?',
-  'Find unexpected cross-domain connections between my Chambers',
+  'Extract key rules, obligations, and citations across my sources',
 ];
 
 /**
