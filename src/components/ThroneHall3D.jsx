@@ -71,8 +71,8 @@ export function ThroneHall3D({
       stateRef.current.camTargetPos = new THREE.Vector3(0, 21.4, 7.5);
       stateRef.current.camTargetLook = new THREE.Vector3(0, 1.8, -5.5);
     } else if (cameraPreset.mode === 'throne') {
-      stateRef.current.camTargetPos = new THREE.Vector3(5.6, 4.9, -6.2);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 5.1, -16.2);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 4.45, -7.8);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.95, -16.4);
     }
   }, [cameraPreset]);
 
@@ -191,13 +191,18 @@ export function ThroneHall3D({
     scene.add(new THREE.HemisphereLight(0xd9a664, 0x24130d, 0.7));
 
     // Warm golden backlight directly behind the Iron Throne blades
-    const throneBack = new THREE.PointLight(0xffb85c, 4.8, 22, 1.35);
-    throneBack.position.set(0, 6.2, -19.2);
+    const throneBack = new THREE.PointLight(0xffcf88, 5.4, 24, 1.25);
+    throneBack.position.set(0, 6.4, -19.2);
     scene.add(throneBack);
 
-    const throneFront = new THREE.PointLight(0xe86c3e, 3.2, 20, 1.45);
-    throneFront.position.set(0, 5.2, -10.5);
+    const throneFront = new THREE.PointLight(0xffe0b8, 5.2, 18, 1.3);
+    throneFront.position.set(0.8, 5.6, -11.4);
     scene.add(throneFront);
+
+    // Subtle cool side edge light revealing the forged steel blade bevels & X-crossed skirt
+    const throneRimLeft = new THREE.PointLight(0xb8cbe0, 3.0, 14, 1.4);
+    throneRimLeft.position.set(-4.2, 4.8, -13.2);
+    scene.add(throneRimLeft);
 
     // ===== Build Authentic Red Keep Great Hall =====
     const hall = buildRedKeepHall(scene, domains, domainFilter);

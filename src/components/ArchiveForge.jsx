@@ -36,11 +36,59 @@ function saveSRS(map) {
 function extractFlashcardAnswer(note) {
   const raw = String(note.content || '');
   // Prioritize legal/debate/research key sections when present
-  const match = raw.match(/##\s+(?:Ratio|Holding|Rule|Core Claim|Thesis|Decision|Constructive)[^\n]*\n+([\s\S]{10,420}?)(?:\n##\s|$)/i);
+  const match = raw.match(/##\s+(?:Ratio|Holding|Rule|Core Claim|Thesis|Decision|Constructive|Provisions?)[^\n]*\n+([\s\S]{10,420}?)(?:\n##\s|$)/i);
   if (match && match[1].trim()) {
     return stripMarkdownExcerpt(match[1], 360);
   }
   return stripMarkdownExcerpt(raw, 360) || 'No prose yet — open this Scroll to add details.';
+}
+
+function classifyCitation(note) {
+  const hay = `${note.title || ''} ${note.source || ''} ${(note.tags || []).join(' ')}`.toLowerCase();
+  if (/\b(v\.|vs\.|icj|ecthr|scotus|scc|air |all er|u\.s\.|f\.\d+d|f\.supp|wlr|case|irac|holding|ratio|appellant|respondent|prosecutor v)\b/.test(hay)) {
+    return 'case';
+  }
+  if (/\b(art\.|article|section|sec\.|§|act\b|treaty|convention|charter|unclos|iccpr|icescr|geneva|vienna|constitution|statute|protocol|directive|code\b|resolution)\b/.test(hay)) {
+    return 'statute';
+  }
+  return 'secondary';
+}
+
+function isLegalOrDebateNote(note) {
+  const hay = `${note.title || ''} ${note.source || ''} ${(note.tags || []).join(' ')} ${note.content?.slice(0, 220) || ''}`.toLowerCase();
+  return /\b(case|irac|ratio|holding|statute|treaty|convention|charter|article|unclos|iccpr|geneva|vienna|debate|moot|motion|proposition|opposition|weighing|burden|rebuttal|jurisdiction|constitution|law|legal)\b/.test(hay);
+}
+
+function detectPromptType(note) {
+  const cat = classifyCitation(note);
+  if (cat === 'case') return 'Case Ratio';
+  if (cat === 'statute') return 'Statute / Treaty';
+  const hay = `${note.title || ''} ${(note.tags || []).join(' ')}`.toLowerCase();
+  if (/\b(debate|moot|motion|clash|rebuttal|weighing|argument)\b/.test(hay)) return 'Debate Claim';
+  return 'Scroll Concept';
+}
+
+function buildTableOfAuthoritiesMD(list) {
+  const groups = {
+    case: list.filter((n) => classifyCitation(n) === 'case'),
+    statute: list.filter((n) => classifyCitation(n) === 'statute'),
+    secondary: list.filter((n) => classifyCitation(n) === 'secondary'),
+  };
+  const sections = [
+    ['Cases & Judicial Decisions', groups.case],
+    ['Treaties, Charters & Statutes', groups.statute],
+    ['Secondary & Academic Authorities', groups.secondary],
+  ];
+  const lines = ['# Table of Authorities', ''];
+  for (const [heading, items] of sections) {
+    if (!items.length) continue;
+    lines.push(`## ${heading}`);
+    for (const n of items) {
+      lines.push(`- **${n.title}** — *${n.source}*`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim() + '\n';
 }
 
 export function ArchiveForge() {
@@ -63,8 +111,10 @@ export function ArchiveForge() {
   const [ledgerDomain, setLedgerDomain] = useState('all');
   const [ledgerArea, setLedgerArea] = useState('all');
   const [ledgerMaturity, setLedgerMaturity] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all'); // all | case | statute | secondary
   const [srsMap, setSrsMap] = useState(() => loadSRS());
   const [recallRoom, setRecallRoom] = useState('all');
+  const [recallLegalOnly, setRecallLegalOnly] = useState(false);
   const [cardFlipped, setCardFlipped] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
@@ -72,12 +122,13 @@ export function ArchiveForge() {
   const recallQueue = useMemo(() => {
     return notes
       .filter((n) => recallRoom === 'all' || n.domainId === recallRoom)
+      .filter((n) => !recallLegalOnly || isLegalOrDebateNote(n))
       .filter((n) => {
         const entry = srsMap[n.id];
         return !entry || (entry.dueAt || 0) <= nowMs;
       })
       .sort((a, b) => (srsMap[a.id]?.dueAt || 0) - (srsMap[b.id]?.dueAt || 0));
-  }, [notes, recallRoom, srsMap, nowMs]);
+  }, [notes, recallRoom, recallLegalOnly, srsMap, nowMs]);
 
   const gradeRecallCard = (noteId, days, label) => {
     const t = Date.now();
@@ -102,6 +153,17 @@ export function ArchiveForge() {
         .filter((n) => (n.source || '').trim().length > 0)
         .sort((a, b) => (a.source || '').localeCompare(b.source || '')),
     [notes]
+  );
+
+  const sourceCounts = useMemo(() => {
+    const c = { case: 0, statute: 0, secondary: 0 };
+    for (const n of sourcedNotes) c[classifyCitation(n)] += 1;
+    return c;
+  }, [sourcedNotes]);
+
+  const filteredSources = useMemo(
+    () => sourceFilter === 'all' ? sourcedNotes : sourcedNotes.filter((n) => classifyCitation(n) === sourceFilter),
+    [sourcedNotes, sourceFilter]
   );
 
   const availableLedgerAreas = useMemo(() => {
@@ -260,14 +322,32 @@ export function ArchiveForge() {
                     Drill case ratios, rules, treaty articles, and debate claims straight from your vault.
                   </div>
                 </div>
-                <select
-                  value={recallRoom}
-                  onChange={(e) => { setRecallRoom(e.target.value); setCardFlipped(false); }}
-                  style={{ fontSize: 12, padding: '5px 8px' }}
-                >
-                  <option value="all">All Rooms</option>
-                  {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </select>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    id="btn-recall-legal-only"
+                    className={`rk-chip ${recallLegalOnly ? 'active' : ''}`}
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 11.5,
+                      cursor: 'pointer',
+                      borderColor: recallLegalOnly ? 'var(--bronze)' : 'var(--border-subtle)',
+                      color: recallLegalOnly ? 'var(--bronze-light)' : 'var(--text-muted)',
+                      background: recallLegalOnly ? 'rgba(200,155,90,0.14)' : 'transparent',
+                    }}
+                    onClick={() => { setRecallLegalOnly((v) => !v); setCardFlipped(false); }}
+                  >
+                    Legal &amp; Debate Only
+                  </button>
+                  <select
+                    value={recallRoom}
+                    onChange={(e) => { setRecallRoom(e.target.value); setCardFlipped(false); }}
+                    style={{ fontSize: 12, padding: '5px 8px' }}
+                  >
+                    <option value="all">All Rooms</option>
+                    {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
               </div>
 
               {!activeCard ? (
@@ -310,6 +390,9 @@ export function ArchiveForge() {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="rk-chip" style={{ color: 'var(--bronze-light)', borderColor: 'var(--border-strong)' }}>
+                      {detectPromptType(activeCard)}
+                    </span>
                     <span className="rk-chip" style={{ color: dom?.color }}>
                       {dom?.name}{activeCard.area ? ` / ${activeCard.area}` : ''}
                     </span>
@@ -401,25 +484,87 @@ export function ArchiveForge() {
           );
         })()}
 
-        {/* Sources & Legal/Academic Citation Index */}
+        {/* Sources & Legal/Academic Citation Index + Table of Authorities */}
         {tab === 'sources' && (
           <section className="rk-panel-card" style={{ gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <div className="rk-section-title" style={{ margin: 0 }}>
-                Citations &amp; Primary Sources Index ({sourcedNotes.length})
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <div className="rk-section-title" style={{ margin: 0 }}>
+                  Table of Authorities &amp; Citations ({filteredSources.length}/{sourcedNotes.length})
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Auto-classified into Cases, Treaties &amp; Statutes, and Secondary Authorities for moot memorials.
+                </div>
               </div>
-              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                Add a <code>Source</code> line in any Scroll to index cases, treaties, papers, and books here.
-              </span>
+              {sourcedNotes.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    id="btn-copy-toa"
+                    className="rk-btn rk-btn-bronze"
+                    style={{ fontSize: 11.5, padding: '5px 10px' }}
+                    onClick={async () => {
+                      const md = buildTableOfAuthoritiesMD(filteredSources);
+                      try {
+                        await navigator.clipboard.writeText(md);
+                        showToast('Copied Table of Authorities (Markdown)');
+                      } catch {
+                        showToast('Copy unavailable in this browser context', 'warn');
+                      }
+                    }}
+                  >
+                    Copy TOA (MD)
+                  </button>
+                  <button
+                    type="button"
+                    className="rk-btn"
+                    style={{ fontSize: 11.5, padding: '5px 10px' }}
+                    onClick={() => {
+                      const md = buildTableOfAuthoritiesMD(filteredSources);
+                      const blob = new Blob([md], { type: 'text/markdown' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'table-of-authorities.md';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      showToast('Exported table-of-authorities.md');
+                    }}
+                  >
+                    Export .md
+                  </button>
+                </div>
+              )}
             </div>
-            {sourcedNotes.length === 0 ? (
+
+            {sourcedNotes.length > 0 && (
+              <div className="rk-seg" style={{ alignSelf: 'flex-start' }}>
+                <button type="button" className={sourceFilter === 'all' ? 'active' : ''} onClick={() => setSourceFilter('all')}>
+                  All ({sourcedNotes.length})
+                </button>
+                <button type="button" className={sourceFilter === 'case' ? 'active' : ''} onClick={() => setSourceFilter('case')}>
+                  Cases ({sourceCounts.case})
+                </button>
+                <button type="button" className={sourceFilter === 'statute' ? 'active' : ''} onClick={() => setSourceFilter('statute')}>
+                  Treaties &amp; Statutes ({sourceCounts.statute})
+                </button>
+                <button type="button" className={sourceFilter === 'secondary' ? 'active' : ''} onClick={() => setSourceFilter('secondary')}>
+                  Secondary ({sourceCounts.secondary})
+                </button>
+              </div>
+            )}
+
+            {filteredSources.length === 0 ? (
               <div className="rk-empty" style={{ padding: 28, fontSize: 13 }}>
-                No citations recorded yet. Fill in the Source field on any Scroll (or import a PDF).
+                No matching citations recorded yet. Fill in the Source field on any Scroll (or import a PDF).
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {sourcedNotes.map((n) => {
+                {filteredSources.map((n) => {
                   const dom = domainMap.get(n.domainId);
+                  const cat = classifyCitation(n);
+                  const catLabel = cat === 'case' ? 'Case' : cat === 'statute' ? 'Statute / Treaty' : 'Secondary';
+                  const catColor = cat === 'case' ? '#c89b5a' : cat === 'statute' ? '#6e9a82' : '#7b97ab';
                   const where = [dom?.name, n.area].filter(Boolean).join(' / ');
                   const fullCite = `${n.title} — ${n.source}${where ? ` (${where})` : ''}`;
                   return (
@@ -429,35 +574,55 @@ export function ArchiveForge() {
                       style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
                     >
                       <div style={{ minWidth: 0, flex: 1 }}>
-                        <button
-                          type="button"
-                          style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)', textAlign: 'left' }}
-                          onClick={() => openNote(n.id)}
-                        >
-                          {n.title}
-                        </button>
-                        <div style={{ fontSize: 12, color: 'var(--bronze-light)', fontFamily: 'var(--font-serif)', fontStyle: 'italic', marginTop: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                          <span className="rk-chip" style={{ fontSize: 9.5, color: catColor, borderColor: `${catColor}55` }}>{catLabel}</span>
+                          <button
+                            type="button"
+                            style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)', textAlign: 'left' }}
+                            onClick={() => openNote(n.id)}
+                          >
+                            {n.title}
+                          </button>
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--bronze-light)', fontFamily: 'var(--font-serif)', fontStyle: 'italic', marginTop: 2 }}>
                           {n.source}
                         </div>
                         {where && (
                           <div style={{ fontSize: 10.5, color: 'var(--text-faint)', marginTop: 2 }}>{where}</div>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        className="rk-btn"
-                        style={{ padding: '4px 9px', fontSize: 11, flexShrink: 0 }}
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(fullCite);
-                            showToast('Copied formatted citation');
-                          } catch {
-                            showToast('Copy unavailable in this browser context', 'warn');
-                          }
-                        }}
-                      >
-                        Copy Cite
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="rk-btn"
+                          style={{ padding: '4px 8px', fontSize: 11 }}
+                          onClick={() => createCouncilSession({
+                            title: `Moot: ${n.title.slice(0, 32)}`,
+                            question: `Apply and distinguish "${n.title}" (${n.source})`,
+                            mode: 'moot',
+                            mootFormat: cat === 'case' || cat === 'statute' ? 'mootcourt' : 'debate',
+                            focusNoteIds: [n.id],
+                            moot: { proposition: `**Primary Authority:** [[${n.title}]] — *${n.source}*` },
+                          })}
+                        >
+                          Prep in Moot
+                        </button>
+                        <button
+                          type="button"
+                          className="rk-btn"
+                          style={{ padding: '4px 9px', fontSize: 11 }}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(fullCite);
+                              showToast('Copied formatted citation');
+                            } catch {
+                              showToast('Copy unavailable in this browser context', 'warn');
+                            }
+                          }}
+                        >
+                          Copy Cite
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

@@ -525,196 +525,444 @@ function createGodRayTexture() {
   return tex;
 }
 
-// ---------- Sculpted HBO-Accurate Iron Throne (Curved Blade Shell, NO Black Box!) ----------
+// ---------- Forged Heat-Blackened Steel & Mist Halo Textures ----------
+
+function createForgedSteelTextures() {
+  const s = 256;
+  const col = createCanvas(s, s);
+  const bump = createCanvas(s, s);
+  const cCtx = col.getContext('2d');
+  const bCtx = bump.getContext('2d');
+
+  // Weathered gunmetal base with charred soot & oxidized bronze warmth
+  // (Kept mid-bright because Three.js multiplies material.color * map!)
+  cCtx.fillStyle = '#8d7d6c';
+  cCtx.fillRect(0, 0, s, s);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, s, s);
+
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * s;
+    const w = 1 + Math.random() * 5;
+    const warm = Math.random() > 0.42;
+    const lum = 92 + Math.floor(Math.random() * 88);
+    cCtx.fillStyle = warm
+      ? `rgba(${lum + 24},${lum + 10},${lum - 8},0.28)`
+      : `rgba(${lum},${lum + 2},${lum + 6},0.25)`;
+    cCtx.fillRect(x, 0, w, s);
+
+    const b = 96 + Math.floor(Math.random() * 64);
+    bCtx.fillStyle = `rgba(${b},${b},${b},0.24)`;
+    bCtx.fillRect(x, 0, w, s);
+  }
+
+  // Subtle hammered pits / battle nicks
+  for (let i = 0; i < 180; i++) {
+    const px = Math.random() * s;
+    const py = Math.random() * s;
+    const r = 1.5 + Math.random() * 4;
+    cCtx.fillStyle = Math.random() > 0.5 ? 'rgba(32,26,22,0.38)' : 'rgba(224,206,180,0.28)';
+    cCtx.beginPath();
+    cCtx.arc(px, py, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    bCtx.fillStyle = 'rgba(40,40,40,0.35)';
+    bCtx.beginPath();
+    bCtx.arc(px, py, r, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  // Crisp metallic blade bevel highlight streaks
+  const cg = cCtx.createLinearGradient(0, 0, s, 0);
+  cg.addColorStop(0, 'rgba(34,28,22,0.38)');
+  cg.addColorStop(0.28, 'rgba(232,216,192,0.34)');
+  cg.addColorStop(0.5, 'rgba(62,52,44,0.32)');
+  cg.addColorStop(0.72, 'rgba(242,226,200,0.36)');
+  cg.addColorStop(1, 'rgba(34,28,22,0.38)');
+  cCtx.fillStyle = cg;
+  cCtx.fillRect(0, 0, s, s);
+
+  const map = new THREE.CanvasTexture(col);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+
+  const bumpMap = new THREE.CanvasTexture(bump);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, bumpMap };
+}
+
+function createThroneHaloTexture() {
+  const s = 512;
+  const c = createCanvas(s, s);
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, s, s);
+
+  // Smoky cool-silver/warm backlit mist radiating behind the sword crown
+  const rg = ctx.createRadialGradient(s / 2, s * 0.52, s * 0.08, s / 2, s * 0.52, s * 0.5);
+  rg.addColorStop(0, 'rgba(248, 236, 214, 0.65)');
+  rg.addColorStop(0.38, 'rgba(196, 202, 214, 0.36)');
+  rg.addColorStop(0.72, 'rgba(116, 120, 130, 0.14)');
+  rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, s, s);
+
+  // Soft radiating smoke rays mimicking dramatic throne room haze
+  ctx.save();
+  ctx.translate(s / 2, s * 0.54);
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    const lg = ctx.createLinearGradient(0, 0, 0, -s * 0.48);
+    lg.addColorStop(0, 'rgba(255, 244, 224, 0.22)');
+    lg.addColorStop(0.55, 'rgba(198, 206, 220, 0.1)');
+    lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.moveTo(-6, -24);
+    ctx.lineTo(-28 - (i % 3) * 10, -s * 0.49);
+    ctx.lineTo(28 + (i % 3) * 10, -s * 0.49);
+    ctx.lineTo(6, -24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ---------- Reference-Exact HBO Iron Throne Sculpt ----------
 
 function buildAuthenticIronThrone(disposables) {
   const group = new THREE.Group();
+  const steelTex = createForgedSteelTextures();
+  const haloTex = createThroneHaloTexture();
+  disposables.push(steelTex.map, steelTex.bumpMap, haloTex);
 
-  const polishedSteel = new THREE.MeshStandardMaterial({
-    color: 0x7c746e,
-    metalness: 0.92,
-    roughness: 0.24,
-    envMapIntensity: 1.55,
-  });
-  const smokedSteel = new THREE.MeshStandardMaterial({
-    color: 0x4b433e,
-    metalness: 0.88,
+  const forgedBladeMat = new THREE.MeshStandardMaterial({
+    color: 0xcab8a2,
+    map: steelTex.map,
+    bumpMap: steelTex.bumpMap,
+    bumpScale: 0.08,
+    metalness: 0.84,
     roughness: 0.36,
-    envMapIntensity: 1.25,
+    envMapIntensity: 1.8,
   });
-  const bronzeHilt = new THREE.MeshStandardMaterial({
-    color: 0xc9964e,
+  const rimSteelMat = new THREE.MeshStandardMaterial({
+    color: 0xe6d8c3,
+    map: steelTex.map,
+    bumpMap: steelTex.bumpMap,
+    bumpScale: 0.05,
     metalness: 0.88,
-    roughness: 0.3,
-    envMapIntensity: 1.4,
+    roughness: 0.26,
+    envMapIntensity: 2.0,
   });
-  const seatVelvet = new THREE.MeshStandardMaterial({
-    color: 0x3b2a25,
-    metalness: 0.72,
-    roughness: 0.52,
+  const hiltIronMat = new THREE.MeshStandardMaterial({
+    color: 0x9b8a77,
+    bumpMap: steelTex.bumpMap,
+    bumpScale: 0.07,
+    metalness: 0.8,
+    roughness: 0.38,
+    envMapIntensity: 1.5,
   });
-  disposables.push(polishedSteel, smokedSteel, bronzeHilt, seatVelvet);
+  const pommelMat = new THREE.MeshStandardMaterial({
+    color: 0xd6b47e,
+    metalness: 0.9,
+    roughness: 0.28,
+    envMapIntensity: 1.75,
+  });
+  const charredCoreMat = new THREE.MeshStandardMaterial({
+    color: 0x261e1a,
+    metalness: 0.65,
+    roughness: 0.62,
+    envMapIntensity: 0.8,
+  });
+  disposables.push(forgedBladeMat, rimSteelMat, hiltIronMat, pommelMat, charredCoreMat);
 
-  // Curved sculpted seat & apron (no harsh cube!)
-  const seatGeo = new THREE.CylinderGeometry(1.05, 1.28, 0.78, 10);
-  seatGeo.scale(1.12, 1, 0.9);
-  const seat = new THREE.Mesh(seatGeo, seatVelvet);
-  seat.position.set(0, 0.52, 0.16);
-  group.add(seat);
+  // Subtle smoky backlit rim halo directly behind the rounded sword crown
+  const haloMat = new THREE.SpriteMaterial({
+    map: haloTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  disposables.push(haloMat);
+  const haloSprite = new THREE.Sprite(haloMat);
+  haloSprite.position.set(0, 3.25, -1.35);
+  haloSprite.scale.set(8.8, 9.8, 1);
+  group.add(haloSprite);
 
-  const cushionGeo = new THREE.CylinderGeometry(0.95, 1.0, 0.2, 10);
-  cushionGeo.scale(1.06, 1, 0.82);
-  const cushion = new THREE.Mesh(cushionGeo, smokedSteel);
-  cushion.position.set(0, 0.94, 0.12);
-  group.add(cushion);
+  // 1) Solid fused forged-iron core silhouette (prevents see-through gaps!)
+  // Flared trapezoidal pedestal base matching the HBO front silhouette
+  const baseShape = new THREE.Shape();
+  baseShape.moveTo(-2.12, 0);
+  baseShape.lineTo(2.12, 0);
+  baseShape.lineTo(1.38, 1.52);
+  baseShape.lineTo(-1.38, 1.52);
+  baseShape.closePath();
+  const baseCoreGeo = new THREE.ExtrudeGeometry(baseShape, {
+    depth: 1.9,
+    bevelEnabled: true,
+    bevelThickness: 0.08,
+    bevelSize: 0.06,
+    bevelSegments: 2,
+  });
+  baseCoreGeo.translate(0, 0, -1.15);
+  group.add(new THREE.Mesh(baseCoreGeo, charredCoreMat));
 
-  // Sweeping concave curved armrest bolsters wrapping around the sides
+  // Heavy recessed dark rectangular seat slab (no sofa cushion!)
+  const seatSlabGeo = new THREE.BoxGeometry(1.75, 0.24, 1.32);
+  const seatSlab = new THREE.Mesh(seatSlabGeo, charredCoreMat);
+  seatSlab.position.set(0, 1.44, 0.02);
+  group.add(seatSlab);
+
+  // Chunky upright iron armrest pillars framing the dark seat recess
+  const armPillarGeo = new THREE.BoxGeometry(0.42, 0.92, 1.18);
   for (const side of [-1, 1]) {
-    const armCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 1.12, 1.55, -0.58),
-      new THREE.Vector3(side * 1.28, 1.48, 0.12),
-      new THREE.Vector3(side * 1.12, 1.32, 0.72),
-      new THREE.Vector3(side * 0.96, 0.88, 0.95),
-    ]);
-    const armGeo = new THREE.TubeGeometry(armCurve, 18, 0.24, 8, false);
-    disposables.push(armGeo);
-    group.add(new THREE.Mesh(armGeo, smokedSteel));
+    const pillar = new THREE.Mesh(armPillarGeo, charredCoreMat);
+    pillar.position.set(side * 1.06, 1.72, 0.04);
+    pillar.rotation.z = side * 0.07;
+    group.add(pillar);
   }
 
-  // Tapered double-edged broadsword geometry (flat diamond blade, NOT a toothpick!)
-  const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(-0.11, 0);
-  bladeShape.lineTo(0.11, 0);
-  bladeShape.lineTo(0.06, 0.78);
-  bladeShape.lineTo(0, 1.0);
-  bladeShape.lineTo(-0.06, 0.78);
-  bladeShape.closePath();
-
-  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-    depth: 0.032,
+  // Dense tall gothic-arch backrest core backing plate (zero gaps behind blades!)
+  const backShape = new THREE.Shape();
+  backShape.moveTo(-1.24, 1.32);
+  backShape.quadraticCurveTo(-1.58, 2.95, -1.2, 4.18);
+  backShape.quadraticCurveTo(-0.68, 5.18, 0, 5.36);
+  backShape.quadraticCurveTo(0.68, 5.18, 1.2, 4.18);
+  backShape.quadraticCurveTo(1.58, 2.95, 1.24, 1.32);
+  backShape.closePath();
+  const backCoreGeo = new THREE.ExtrudeGeometry(backShape, {
+    depth: 0.72,
     bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.01,
+    bevelThickness: 0.14,
+    bevelSize: 0.12,
+    bevelSegments: 2,
+  });
+  backCoreGeo.translate(0, 0, -1.16);
+  group.add(new THREE.Mesh(backCoreGeo, charredCoreMat));
+
+  // Shared high-detail tapered broadsword blade with bevel & central diamond ridge
+  const bladeShape = new THREE.Shape();
+  bladeShape.moveTo(-0.145, 0);
+  bladeShape.lineTo(0.145, 0);
+  bladeShape.lineTo(0.102, 0.72);
+  bladeShape.lineTo(0, 1.0);
+  bladeShape.lineTo(-0.102, 0.72);
+  bladeShape.closePath();
+  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+    depth: 0.055,
+    bevelEnabled: true,
+    bevelThickness: 0.022,
+    bevelSize: 0.014,
     bevelSegments: 1,
   });
   bladeGeo.center();
   bladeGeo.translate(0, 0.5, 0);
 
-  const guardGeo = new THREE.BoxGeometry(0.42, 0.055, 0.085);
-  const gripGeo = new THREE.CylinderGeometry(0.035, 0.042, 0.36, 7);
-  const pommelGeo = new THREE.SphereGeometry(0.058, 8, 8);
-  disposables.push(bladeGeo, guardGeo, gripGeo, pommelGeo);
+  // Heavy flat bar sword for the woven lattice & front X-crosses
+  const barBladeGeo = new THREE.BoxGeometry(0.18, 1.0, 0.075);
+  const guardGeo = new THREE.BoxGeometry(0.46, 0.075, 0.12);
+  const gripGeo = new THREE.CylinderGeometry(0.052, 0.058, 0.42, 8);
+  const pommelGeo = new THREE.CylinderGeometry(0.088, 0.088, 0.065, 10);
+  pommelGeo.rotateX(Math.PI / 2);
 
-  const swords = [];
+  disposables.push(
+    baseCoreGeo, seatSlabGeo, armPillarGeo, backCoreGeo,
+    bladeGeo, barBladeGeo, guardGeo, gripGeo, pommelGeo
+  );
+
   const rand = (seed) => {
     const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
     return x - Math.floor(x);
   };
 
-  // Layer 1: Iconic dense concave overlapping FAN of forged swords forming the solid curved backrest (72 broad blades)
-  for (let i = 0; i < 72; i++) {
-    const ring = i < 38 ? 0 : 1;
-    const idx = ring === 0 ? i : i - 38;
-    const total = ring === 0 ? 38 : 34;
-    const u = (idx / (total - 1)) * 2 - 1; // -1 .. +1
-    const absU = Math.abs(u);
+  const haloBlades = [];
+  const latticeBars = [];
+  const hilts = [];
 
-    // Concave crescent wrapping cleanly behind the sitter
-    const angle = u * 1.18;
-    const r = ring === 0 ? 1.18 : 1.38;
-    const x = Math.sin(angle) * r * 1.18;
-    const z = -Math.cos(angle) * r * 0.68 - 0.12;
+  // 2) OUTER RADIAL CROWN HALO — Tall regal Gothic arch matching HBO reference proportions
+  for (let ring = 0; ring < 2; ring++) {
+    const count = ring === 0 ? 38 : 30;
+    for (let i = 0; i < count; i++) {
+      const u = (i / (count - 1)) * 2 - 1; // -1 (left lower) .. 0 (crown) .. +1 (right lower)
+      const absU = Math.abs(u);
+      const angle = u * (ring === 0 ? 1.32 : 1.12);
+      const archRx = ring === 0 ? 1.36 : 1.24;
+      const archRy = ring === 0 ? 2.75 : 3.05;
+      const cx = Math.sin(angle) * archRx;
+      const cy = 2.78 + Math.cos(angle) * archRy * 0.62 - absU * 0.28;
+      const cz = ring === 0 ? -0.46 : -0.78;
 
-    // Dramatic soaring asymmetrical crown silhouette matching HBO Red Keep Throne
-    const height = (ring === 0 ? 3.9 : 4.6) * (1 - absU * 0.48) + 0.9 + rand(i + 10) * 0.85;
-    swords.push({
-      pos: new THREE.Vector3(x, 0.55 + absU * 0.15, z),
-      rot: new THREE.Euler(
-        -0.16 - ring * 0.08 + (rand(i + 20) - 0.5) * 0.08,
-        angle * 0.85,
-        -u * (0.48 + ring * 0.14) + (rand(i + 30) - 0.5) * 0.1
-      ),
-      scale: new THREE.Vector3(1.12 + rand(i + 40) * 0.45, height, 1.0),
-      hiltPos: 0.0,
+      const bladeLen = (ring === 0 ? 2.15 : 2.45) - absU * (ring === 0 ? 0.68 : 0.58) + rand(i * 7 + ring * 50) * 0.32;
+      haloBlades.push({
+        pos: new THREE.Vector3(cx, cy, cz),
+        rot: new THREE.Euler(
+          -0.08 - ring * 0.06 + (rand(i + 13) - 0.5) * 0.06,
+          u * 0.14,
+          -u * (ring === 0 ? 1.05 : 0.88) + (rand(i + 31) - 0.5) * 0.07
+        ),
+        scale: new THREE.Vector3(1.02 + rand(i + 71) * 0.22, bladeLen, 1.0),
+      });
+    }
+  }
+
+  // 3) DENSE CRISS-CROSSED WOVEN BACKREST LATTICE (thick overlapping diagonal flat bars)
+  for (let i = 0; i < 42; i++) {
+    const dir = i % 2 === 0 ? 1 : -1;
+    const t = Math.floor(i / 2) / 20; // 0..1
+    const y = 1.68 + t * 2.7;
+    const widthScale = Math.sin(t * Math.PI * 0.88 + 0.2) * 1.1 + 0.4;
+    const x = (rand(i * 11 + 5) - 0.5) * widthScale * 1.45;
+    const z = -0.32 + (i % 3) * 0.06 - rand(i + 99) * 0.08;
+    const tilt = dir * (0.26 + rand(i + 201) * 0.38);
+    latticeBars.push({
+      pos: new THREE.Vector3(x, y, z),
+      rot: new THREE.Euler(0.06 + (rand(i + 14) - 0.5) * 0.1, dir * 0.12, tilt),
+      scale: new THREE.Vector3(0.92 + rand(i + 45) * 0.5, 1.65 + rand(i + 62) * 1.35, 1.05),
     });
   }
 
-  // Layer 2: Swept forward molten blade shoulders & razor armrests (44 blades)
-  for (let i = 0; i < 44; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const t = Math.floor(i / 2) / 22;
-    const x = side * (1.06 + t * 0.62 + (rand(i + 100) - 0.5) * 0.18);
-    const z = 0.88 - t * 1.55;
-    const h = 1.9 + t * 1.45 + rand(i + 110) * 0.55;
-    swords.push({
-      pos: new THREE.Vector3(x, 0.58 + t * 0.4, z),
-      rot: new THREE.Euler(
-        0.72 - t * 0.52 + (rand(i + 120) - 0.5) * 0.18,
-        side * (0.55 - t * 0.35),
-        side * -(0.35 + t * 0.25)
-      ),
-      scale: new THREE.Vector3(0.95 + rand(i + 130) * 0.35, h, 0.95),
-      hiltPos: 0.0,
+  // 4) FRONT FLARED PEDESTAL SKIRT — vertical forged blades + iconic X-crossed diagonal bars!
+  for (let i = 0; i < 16; i++) {
+    const u = (i / 15) * 2 - 1;
+    const x = u * 1.56;
+    const z = 0.72 + (1 - Math.abs(u)) * 0.12 + (rand(i + 300) - 0.5) * 0.08;
+    latticeBars.push({
+      pos: new THREE.Vector3(x, 0.72, z),
+      rot: new THREE.Euler(-0.08, u * 0.16, -u * 0.16 + (rand(i + 320) - 0.5) * 0.08),
+      scale: new THREE.Vector3(1.0 + rand(i + 340) * 0.3, 1.55 + rand(i + 360) * 0.42, 1.25),
+    });
+  }
+  // Dramatic thick X-crossed sword bars welded straight across the lower front skirt!
+  latticeBars.push(
+    { pos: new THREE.Vector3(-0.36, 0.42, 0.9), rot: new THREE.Euler(-0.06, 0, -1.04), scale: new THREE.Vector3(1.38, 2.75, 1.45) },
+    { pos: new THREE.Vector3(0.36, 0.42, 0.92), rot: new THREE.Euler(-0.06, 0, 1.04), scale: new THREE.Vector3(1.38, 2.75, 1.45) },
+    { pos: new THREE.Vector3(0, 0.24, 0.94), rot: new THREE.Euler(-0.04, 0, 1.48), scale: new THREE.Vector3(1.18, 3.0, 1.35) },
+    { pos: new THREE.Vector3(-0.98, 0.95, 0.78), rot: new THREE.Euler(-0.08, 0.12, -0.34), scale: new THREE.Vector3(1.35, 1.95, 1.4) },
+    { pos: new THREE.Vector3(0.98, 0.95, 0.78), rot: new THREE.Euler(-0.08, -0.12, 0.34), scale: new THREE.Vector3(1.35, 1.95, 1.4) }
+  );
+  // Sloping flank reinforcement blades
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 8; k++) {
+      const t = k / 7;
+      latticeBars.push({
+        pos: new THREE.Vector3(side * (2.06 - t * 0.78), 0.18 + t * 1.65, 0.56 - t * 0.65),
+        rot: new THREE.Euler(0.18, side * 0.45, side * (0.48 - t * 0.12)),
+        scale: new THREE.Vector3(1.1, 1.3 + rand(k + 400 + side) * 0.6, 1.2),
+      });
+    }
+  }
+
+  // 5) SIGNATURE HBO CENTRAL HILT / GRIP / CROSSGUARD / POMMEL CLUSTERS
+  // Tightly packed downward-angled hilts woven across the upper-middle backrest face
+  for (let i = 0; i < 34; i++) {
+    const row = Math.floor(i / 7);
+    const col = i % 7;
+    const u = ((col + (row % 2) * 0.35) / 6.35) * 2 - 1;
+    const spread = 1.0 - row * 0.08;
+    const x = u * spread * 1.08 + (rand(i + 500) - 0.5) * 0.14;
+    const y = 3.92 - row * 0.46 + (rand(i + 520) - 0.5) * 0.16;
+    if (Math.abs(x) > 1.18 && y > 3.6) continue;
+    const z = -0.12 + (row % 2) * 0.09 + rand(i + 540) * 0.08;
+    const rotZ = -u * 0.52 + (rand(i + 560) - 0.5) * 0.34;
+    hilts.push({
+      pos: new THREE.Vector3(x, y, z),
+      rot: new THREE.Euler(0.24 + (rand(i + 580) - 0.5) * 0.25, u * 0.22, rotZ),
+      scale: 0.92 + rand(i + 600) * 0.34,
+      withShortBlade: true,
     });
   }
 
-  // Layer 3: Sculpted horizontal forged sword hilt band across the molten seat base (36 blades)
-  for (let i = 0; i < 36; i++) {
-    const u = (i / 35) * 2 - 1;
-    const angle = u * 1.1;
-    const x = Math.sin(angle) * 1.55;
-    const z = Math.cos(angle) * 0.95 + 0.3;
-    const h = 1.2 + rand(i + 200) * 0.9;
-    swords.push({
-      pos: new THREE.Vector3(x, 0.18, z),
-      rot: new THREE.Euler(1.18 + (rand(i + 210) - 0.5) * 0.22, angle, (rand(i + 220) - 0.5) * 0.3),
-      scale: new THREE.Vector3(0.95, h, 0.95),
-      hiltPos: 0.0,
-    });
+  // Protruding knobby pommels & crossguards lining the left & right sloping flanks (exact HBO silhouette!)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 18; i++) {
+      const t = i / 17; // bottom of skirt (0) -> top of armrest shoulder (1)
+      const x = side * (2.18 - t * 0.88 + (rand(i + 700 + side) - 0.5) * 0.12);
+      const y = 0.26 + t * 1.98;
+      const z = 0.58 - t * 0.72 + (rand(i + 730 + side) - 0.5) * 0.38;
+      hilts.push({
+        pos: new THREE.Vector3(x, y, z),
+        rot: new THREE.Euler(0.2 + (rand(i + 760) - 0.5) * 0.4, side * 0.55, side * -(0.85 + (rand(i + 790) - 0.5) * 0.45)),
+        scale: 0.85 + rand(i + 810) * 0.32,
+        withShortBlade: false,
+      });
+    }
   }
 
-  const count = swords.length;
-  const blades = new THREE.InstancedMesh(bladeGeo, polishedSteel, count);
-  const guards = new THREE.InstancedMesh(guardGeo, smokedSteel, count);
-  const grips = new THREE.InstancedMesh(gripGeo, smokedSteel, count);
-  const pommels = new THREE.InstancedMesh(pommelGeo, bronzeHilt, count);
-
+  // Populate InstancedMeshes
   const d = new THREE.Object3D();
   const q = new THREE.Quaternion();
   const tmp = new THREE.Vector3();
 
-  swords.forEach((sw, i) => {
+  const haloMesh = new THREE.InstancedMesh(bladeGeo, rimSteelMat, haloBlades.length);
+  haloBlades.forEach((sw, i) => {
     d.position.copy(sw.pos);
     d.rotation.copy(sw.rot);
     d.scale.copy(sw.scale);
     d.updateMatrix();
-    blades.setMatrixAt(i, d.matrix);
+    haloMesh.setMatrixAt(i, d.matrix);
+  });
+  haloMesh.instanceMatrix.needsUpdate = true;
+  group.add(haloMesh);
 
-    q.setFromEuler(sw.rot);
-    d.scale.set(1, 1, 1);
-
-    tmp.set(0, -0.02, 0).applyQuaternion(q).add(sw.pos);
-    d.position.copy(tmp);
-    d.rotation.copy(sw.rot);
+  const latticeMesh = new THREE.InstancedMesh(barBladeGeo, forgedBladeMat, latticeBars.length);
+  latticeBars.forEach((b, i) => {
+    d.position.copy(b.pos);
+    d.rotation.copy(b.rot);
+    d.scale.copy(b.scale);
     d.updateMatrix();
-    guards.setMatrixAt(i, d.matrix);
+    latticeMesh.setMatrixAt(i, d.matrix);
+  });
+  latticeMesh.instanceMatrix.needsUpdate = true;
+  group.add(latticeMesh);
 
-    tmp.set(0, -0.21, 0).applyQuaternion(q).add(sw.pos);
+  const guardMesh = new THREE.InstancedMesh(guardGeo, hiltIronMat, hilts.length);
+  const gripMesh = new THREE.InstancedMesh(gripGeo, hiltIronMat, hilts.length);
+  const pommelMesh = new THREE.InstancedMesh(pommelGeo, pommelMat, hilts.length);
+  const hiltBladeList = hilts.filter((h) => h.withShortBlade);
+  const hiltBladeMesh = new THREE.InstancedMesh(barBladeGeo, rimSteelMat, hiltBladeList.length);
+
+  hilts.forEach((h, i) => {
+    q.setFromEuler(h.rot);
+    d.rotation.copy(h.rot);
+    d.scale.setScalar(h.scale);
+
+    d.position.copy(h.pos);
+    d.updateMatrix();
+    guardMesh.setMatrixAt(i, d.matrix);
+
+    tmp.set(0, 0.22 * h.scale, 0).applyQuaternion(q).add(h.pos);
     d.position.copy(tmp);
     d.updateMatrix();
-    grips.setMatrixAt(i, d.matrix);
+    gripMesh.setMatrixAt(i, d.matrix);
 
-    tmp.set(0, -0.4, 0).applyQuaternion(q).add(sw.pos);
+    tmp.set(0, 0.44 * h.scale, 0).applyQuaternion(q).add(h.pos);
     d.position.copy(tmp);
     d.updateMatrix();
-    pommels.setMatrixAt(i, d.matrix);
+    pommelMesh.setMatrixAt(i, d.matrix);
   });
 
-  blades.instanceMatrix.needsUpdate = true;
-  guards.instanceMatrix.needsUpdate = true;
-  grips.instanceMatrix.needsUpdate = true;
-  pommels.instanceMatrix.needsUpdate = true;
-  group.add(blades, guards, grips, pommels);
+  hiltBladeList.forEach((h, i) => {
+    q.setFromEuler(h.rot);
+    d.rotation.copy(h.rot);
+    d.scale.set(0.95 * h.scale, 1.32 * h.scale, 0.9);
+    tmp.set(0, -0.68 * h.scale, 0).applyQuaternion(q).add(h.pos);
+    d.position.copy(tmp);
+    d.updateMatrix();
+    hiltBladeMesh.setMatrixAt(i, d.matrix);
+  });
+
+  guardMesh.instanceMatrix.needsUpdate = true;
+  gripMesh.instanceMatrix.needsUpdate = true;
+  pommelMesh.instanceMatrix.needsUpdate = true;
+  hiltBladeMesh.instanceMatrix.needsUpdate = true;
+  group.add(guardMesh, gripMesh, pommelMesh, hiltBladeMesh);
 
   return group;
 }

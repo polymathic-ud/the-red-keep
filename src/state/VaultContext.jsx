@@ -930,12 +930,15 @@ export function VaultProvider({ children }) {
       id: createId('cs'),
       title: partial.title || 'New Council Inquiry',
       question: partial.question || '',
+      mode: partial.mode || 'council',
+      mootFormat: partial.mootFormat || 'debate',
       focusNoteIds: partial.focusNoteIds || [],
       promptSeed: Math.floor(Math.random() * 4),
       createdAt: now,
       updatedAt: now,
-      entries: {},
-      synthesis: '',
+      entries: partial.entries || {},
+      moot: partial.moot || {},
+      synthesis: partial.synthesis || '',
       sealedNoteId: null,
     };
     await saveCouncilSession(record);

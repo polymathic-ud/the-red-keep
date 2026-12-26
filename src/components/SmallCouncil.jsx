@@ -56,10 +56,24 @@ const TIMER_PRESETS = [
   { label: '1m POI', seconds: 60, protectedSec: 0 },
 ];
 
-function DebateSpeechTimer() {
-  const [preset, setPreset] = useState(TIMER_PRESETS[0]);
-  const [remaining, setRemaining] = useState(TIMER_PRESETS[0].seconds);
+const SPEAKER_ROLES = [
+  { label: 'PM / LO', presetIdx: 0 },
+  { label: 'DPM / DLO', presetIdx: 0 },
+  { label: 'Member', presetIdx: 0 },
+  { label: 'Whip', presetIdx: 0 },
+  { label: 'Reply', presetIdx: 1 },
+  { label: 'Appellant', presetIdx: 2 },
+  { label: 'Respondent', presetIdx: 2 },
+  { label: 'Sur-Rebuttal', presetIdx: 1 },
+];
+
+function DebateSpeechTimer({ mootFormat = 'debate' }) {
+  const defaultIdx = mootFormat === 'mootcourt' ? 2 : 0;
+  const [preset, setPreset] = useState(TIMER_PRESETS[defaultIdx]);
+  const [remaining, setRemaining] = useState(TIMER_PRESETS[defaultIdx].seconds);
   const [running, setRunning] = useState(false);
+  const [activeRole, setActiveRole] = useState(mootFormat === 'mootcourt' ? 'Appellant' : 'PM / LO');
+  const [poiCount, setPoiCount] = useState(0);
 
   React.useEffect(() => {
     if (!running) return undefined;
@@ -93,11 +107,9 @@ function DebateSpeechTimer() {
     <div
       style={{
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        flexWrap: 'wrap',
-        padding: '9px 12px',
+        flexDirection: 'column',
+        gap: 8,
+        padding: '10px 12px',
         borderRadius: 'var(--radius-sm)',
         background: isOver
           ? 'rgba(196,69,61,0.18)'
@@ -107,74 +119,134 @@ function DebateSpeechTimer() {
         border: `1px solid ${isOver ? 'var(--border-crimson)' : isProtected ? 'var(--border-strong)' : 'var(--border-hairline)'}`,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <Timer size={15} style={{ color: isOver ? '#df8078' : 'var(--bronze-light)' }} />
-        <span
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: 18,
-            fontWeight: 600,
-            color: isOver ? '#df8078' : isProtected ? 'var(--bronze-light)' : 'var(--text-primary)',
-            minWidth: 58,
-          }}
-        >
-          {mins}:{String(secs).padStart(2, '0')}
-        </span>
-        {isOver ? (
-          <span className="rk-chip" style={{ fontSize: 10, color: '#df8078', borderColor: 'var(--border-crimson)' }}>TIME</span>
-        ) : isProtected ? (
-          <span className="rk-chip" style={{ fontSize: 10, color: 'var(--bronze-light)' }}>Protected Time</span>
-        ) : running ? (
-          <span className="rk-chip" style={{ fontSize: 10, color: 'var(--sage)' }}>Open for POIs</span>
-        ) : null}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <Timer size={15} style={{ color: isOver ? '#df8078' : 'var(--bronze-light)' }} />
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 19,
+              fontWeight: 600,
+              color: isOver ? '#df8078' : isProtected ? 'var(--bronze-light)' : 'var(--text-primary)',
+              minWidth: 58,
+            }}
+          >
+            {mins}:{String(secs).padStart(2, '0')}
+          </span>
+          <span className="rk-chip" style={{ fontSize: 10, color: 'var(--text-secondary)' }}>{activeRole}</span>
+          {isOver ? (
+            <span className="rk-chip" style={{ fontSize: 10, color: '#df8078', borderColor: 'var(--border-crimson)' }}>TIME</span>
+          ) : isProtected ? (
+            <span className="rk-chip" style={{ fontSize: 10, color: 'var(--bronze-light)' }}>Protected Time</span>
+          ) : running ? (
+            <span className="rk-chip" style={{ fontSize: 10, color: 'var(--sage)' }}>Open for POIs</span>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {/* Live POI / Bench Question Counter */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 6, background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border-hairline)' }}>
+            <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+              {mootFormat === 'mootcourt' ? 'Bench Qs:' : 'POIs:'} <strong style={{ color: 'var(--bronze-light)' }}>{poiCount}</strong>
+            </span>
+            <button
+              type="button"
+              id="btn-poi-inc"
+              className="rk-btn"
+              style={{ padding: '1px 6px', fontSize: 10.5, minHeight: 'auto' }}
+              onClick={() => setPoiCount((c) => c + 1)}
+            >
+              +1
+            </button>
+            {poiCount > 0 && (
+              <button
+                type="button"
+                className="rk-btn rk-btn-ghost"
+                style={{ padding: '1px 4px', fontSize: 10, minHeight: 'auto' }}
+                onClick={() => setPoiCount(0)}
+              >
+                ×
+              </button>
+            )}
+          </div>
+
+          <div className="rk-seg">
+            {TIMER_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className={preset.label === p.label ? 'active' : ''}
+                style={{ fontSize: 10.5, padding: '3px 7px' }}
+                onClick={() => { setRunning(false); setPreset(p); setRemaining(p.seconds); }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`rk-btn ${running ? 'rk-btn-bronze' : 'rk-btn-primary'}`}
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            onClick={() => {
+              if (remaining === 0) setRemaining(preset.seconds);
+              setRunning((v) => !v);
+            }}
+          >
+            {running ? <Pause size={12} /> : <Play size={12} />}
+            {running ? 'Pause' : 'Start'}
+          </button>
+          <button
+            type="button"
+            className="rk-btn"
+            style={{ padding: '4px 8px', fontSize: 11 }}
+            onClick={() => { setRunning(false); setRemaining(preset.seconds); }}
+          >
+            Reset
+          </button>
+        </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <div className="rk-seg">
-          {TIMER_PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              className={preset.label === p.label ? 'active' : ''}
-              style={{ fontSize: 10.5, padding: '3px 7px' }}
-              onClick={() => { setRunning(false); setPreset(p); setRemaining(p.seconds); }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className={`rk-btn ${running ? 'rk-btn-bronze' : 'rk-btn-primary'}`}
-          style={{ padding: '4px 10px', fontSize: 11.5 }}
-          onClick={() => {
-            if (remaining === 0) setRemaining(preset.seconds);
-            setRunning((v) => !v);
-          }}
-        >
-          {running ? <Pause size={12} /> : <Play size={12} />}
-          {running ? 'Pause' : 'Start'}
-        </button>
-        <button
-          type="button"
-          className="rk-btn"
-          style={{ padding: '4px 8px', fontSize: 11 }}
-          onClick={() => { setRunning(false); setRemaining(preset.seconds); }}
-        >
-          Reset
-        </button>
+      {/* Quick Speaker Role Selector */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-faint)', marginRight: 2 }}>
+          Speaker Role:
+        </span>
+        {SPEAKER_ROLES.map((r) => (
+          <button
+            key={r.label}
+            type="button"
+            className="rk-chip"
+            style={{
+              fontSize: 10.5,
+              padding: '2px 7px',
+              cursor: 'pointer',
+              borderColor: activeRole === r.label ? 'var(--bronze)' : 'var(--border-hairline)',
+              color: activeRole === r.label ? 'var(--bronze-light)' : 'var(--text-muted)',
+              background: activeRole === r.label ? 'rgba(200,155,90,0.12)' : 'transparent',
+            }}
+            onClick={() => {
+              const target = TIMER_PRESETS[r.presetIdx];
+              setRunning(false);
+              setActiveRole(r.label);
+              setPreset(target);
+              setRemaining(target.seconds);
+            }}
+          >
+            {r.label}
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-const MOOT_PANELS = [
+const DEBATE_PANELS = [
   {
     key: 'framing',
     title: 'Framing, Definitions & Burden',
     subtitle: 'Set the rules of the clash before either bench speaks',
     accent: '#c89b5a',
-    placeholder: 'Define key terms, status quo problem, burden of proof, and the judging metric…',
+    placeholder: 'Define key terms, status quo problem, burden of proof, fiat/model, and the judging metric…',
   },
   {
     key: 'proposition',
@@ -186,9 +258,9 @@ const MOOT_PANELS = [
   {
     key: 'opposition',
     title: 'Opposition / Rebuttal & Counter-Case',
-    subtitle: 'Steelman attacks, distinguishing cases, turns & POI traps',
+    subtitle: 'Steelman attacks, counterplans, turns & POI traps',
     accent: '#c95c48',
-    placeholder: 'Steelman the strongest opposition attack, distinguish unfavorable precedent, and record direct turns…',
+    placeholder: 'Steelman the strongest opposition attack, record direct turns, mitigation, and POI traps…',
   },
   {
     key: 'weighing',
@@ -198,6 +270,110 @@ const MOOT_PANELS = [
     placeholder: 'Compare clash impacts directly: why does your strongest delta win even if the opposing case holds?',
   },
 ];
+
+const MOOT_COURT_PANELS = [
+  {
+    key: 'framing',
+    title: 'Issue, Jurisdiction & Standard',
+    subtitle: 'Procedural posture, burden of persuasion & standard of review',
+    accent: '#c89b5a',
+    placeholder: 'State the precise legal issue, jurisdiction/standing, burden of proof, and standard of review (e.g., de novo, proportionality)…',
+  },
+  {
+    key: 'proposition',
+    title: 'Petitioner / Appellant Submissions',
+    subtitle: 'Binding precedent, treaty/statute text & IRAC application',
+    accent: '#6e9a82',
+    placeholder: 'Cite binding [[Cases]], Articles/§§, ratio decidendi, and apply rules strictly to the moot facts…',
+  },
+  {
+    key: 'opposition',
+    title: 'Respondent / Distinguishing Precedent',
+    subtitle: 'Distinguish adverse authority, exceptions & alternative holdings',
+    accent: '#c95c48',
+    placeholder: 'Distinguish adverse cases on material facts, invoke statutory exceptions, and flag counter-authority…',
+  },
+  {
+    key: 'weighing',
+    title: 'Relief Sought & Hot Bench Qs',
+    subtitle: 'Exact prayer for relief & anticipated judicial questions',
+    accent: '#7b97ab',
+    placeholder: 'Draft the exact prayer for relief and prepare crisp 15-second direct answers to anticipated bench questions…',
+  },
+];
+
+const ABSOLUTE_FALLACY_RE = /\b(always|never|obviously|everyone knows|clearly false|undeniably|literally impossible|no one can deny|proof beyond doubt)\b/gi;
+
+function runBriefAudit(session, focusNotes, vaultIndex, panels) {
+  const m = session.moot || {};
+  const warnings = [];
+  const strengths = [];
+  const poiQuestions = [];
+
+  for (const p of panels) {
+    const text = (m[p.key] || '').trim();
+    if (!text) {
+      warnings.push(`Missing panel: **${p.title}** is empty.`);
+    }
+  }
+
+  const allText = panels.map((p) => m[p.key] || '').join('\n');
+  const wikiMatches = allText.match(/\[\[[^\]]+\]\]/g) || [];
+  if (wikiMatches.length === 0) {
+    warnings.push('No `[[Scroll]]` citations linked yet — click **Pull Authorities** to wire cases/treaties.');
+  } else {
+    strengths.push(`${wikiMatches.length} authority citation${wikiMatches.length === 1 ? '' : 's'} linked in brief.`);
+  }
+
+  const propText = (m.proposition || '').trim();
+  const oppText = (m.opposition || '').trim();
+  if (propText && !/\[\[[^\]]+\]\]/.test(propText)) {
+    warnings.push('Affirmative / Appellant submissions contain claims without any `[[authority]]` citation.');
+  }
+  if (propText && !oppText) {
+    warnings.push('No steelmanned Opposition / Distinguishing case recorded yet — high risk of being blindsided.');
+  }
+
+  const loadedHits = Array.from(new Set((allText.match(ABSOLUTE_FALLACY_RE) || []).map((w) => w.toLowerCase())));
+  if (loadedHits.length > 0) {
+    warnings.push(`Loaded absolutist phrasing detected: ${loadedHits.slice(0, 5).map((h) => `"${h}"`).join(', ')}. Judges penalize overclaiming — qualify with burden & mechanism.`);
+  }
+
+  // Extract targeted POI / Bench questions from vault tensions & attached authorities
+  const focusSet = new Set((focusNotes || []).map((n) => n.id));
+  const tensions = vaultIndex.edges.filter(
+    (e) => (e.type === 'contradicts' || e.type === 'questions') && (focusSet.has(e.sourceId) || focusSet.has(e.targetId))
+  );
+  for (const e of tensions.slice(0, 3)) {
+    const a = vaultIndex.noteMap.get(e.sourceId);
+    const b = vaultIndex.noteMap.get(e.targetId);
+    if (a && b) {
+      poiQuestions.push(
+        `How do you reconcile your reliance on **${a.title}** with **${b.title}**, given that it *${e.type.replace('_', ' ')}* it${e.rationale ? ` (${e.rationale.slice(0, 90)})` : ''}?`
+      );
+    }
+  }
+  if (tensions.length > 0) {
+    warnings.push(`${tensions.length} contradiction/question link${tensions.length === 1 ? '' : 's'} exist across your attached authorities — prepare direct responses.`);
+  } else if (focusNotes.length >= 2) {
+    strengths.push('No unresolved vault contradictions among your attached authorities.');
+  }
+
+  if (poiQuestions.length < 3 && (session.question || '').trim()) {
+    const q = (session.question || session.title).trim();
+    poiQuestions.push(
+      `If the Bench accepts your framing on "${q.slice(0, 72)}", what single **limiting principle** prevents your rule from collapsing into an absurd extreme?`,
+      `Even assuming your factual premise holds, why does your side win **on comparative weighing** rather than merely proving a non-exclusive harm?`
+    );
+  }
+  if (poiQuestions.length < 3 && focusNotes[0]) {
+    poiQuestions.push(
+      `Distinguish **${focusNotes[0].title}** on its material facts: why should its holding bind in this case rather than remain persuasive dictum?`
+    );
+  }
+
+  return { warnings, strengths, poiQuestions: poiQuestions.slice(0, 4) };
+}
 
 /**
  * The Small Council — Dual-mode dialectical workbench:
@@ -225,6 +401,7 @@ export function SmallCouncil() {
 
   const [aiBusySeat, setAiBusySeat] = useState(null);
   const [addFocusId, setAddFocusId] = useState('');
+  const [showAudit, setShowAudit] = useState(false);
 
   const activeSession = useMemo(
     () => council.find((c) => c.id === activeCouncilId) || council[0] || null,
@@ -232,11 +409,18 @@ export function SmallCouncil() {
   );
 
   const mode = activeSession?.mode === 'moot' ? 'moot' : 'council';
+  const mootFormat = activeSession?.mootFormat === 'mootcourt' ? 'mootcourt' : 'debate';
+  const activePanels = mootFormat === 'mootcourt' ? MOOT_COURT_PANELS : DEBATE_PANELS;
 
   const focusNotes = useMemo(
     () => (activeSession?.focusNoteIds || []).map((id) => vaultIndex.noteMap.get(id)).filter(Boolean),
     [activeSession, vaultIndex]
   );
+
+  const briefAudit = useMemo(() => {
+    if (!activeSession || mode !== 'moot') return null;
+    return runBriefAudit(activeSession, focusNotes, vaultIndex, activePanels);
+  }, [activeSession, mode, focusNotes, vaultIndex, activePanels]);
 
   const seatPrompts = useMemo(() => {
     if (!activeSession) return {};
@@ -381,8 +565,8 @@ export function SmallCouncil() {
       lines.push('## Sovereign Synthesis', activeSession.synthesis.trim(), '');
     }
     if (mode === 'moot') {
-      lines.push('## Debate / Moot Brief');
-      for (const mp of MOOT_PANELS) {
+      lines.push(mootFormat === 'mootcourt' ? '## Moot Court Memorial Outline' : '## Debate (BP/AP) Case Brief');
+      for (const mp of activePanels) {
         const val = (activeSession.moot?.[mp.key] || '').trim();
         if (!val) continue;
         lines.push(`### ${mp.title}`, val, '');
@@ -401,8 +585,8 @@ export function SmallCouncil() {
         title: activeSession.title.replace(/^Collision:\s*/i, '').replace(/^Council:\s*/i, '').slice(0, 64) || 'Royal Decree',
         domainId: focusNotes[0]?.domainId || domains[0]?.id,
         maturity: 'decree',
-        tags: mode === 'moot' ? ['decree', 'debate'] : ['decree', 'council'],
-        source: `Small Council ${mode === 'moot' ? 'Moot Brief' : 'Session'} (${new Date().toLocaleDateString()})`,
+        tags: mode === 'moot' ? ['decree', mootFormat === 'mootcourt' ? 'moot' : 'debate'] : ['decree', 'council'],
+        source: `Small Council ${mode === 'moot' ? (mootFormat === 'mootcourt' ? 'Moot Brief' : 'Debate Brief') : 'Session'} (${new Date().toLocaleDateString()})`,
         content: lines.join('\n'),
       },
       false
@@ -423,7 +607,7 @@ export function SmallCouncil() {
   };
 
   const completedCount = mode === 'moot'
-    ? MOOT_PANELS.filter((p) => (activeSession?.moot?.[p.key] || '').trim()).length
+    ? activePanels.filter((p) => (activeSession?.moot?.[p.key] || '').trim()).length
     : COUNCIL_SEATS.filter((s) => (activeSession?.entries?.[s.id] || '').trim()).length;
 
   return (
@@ -435,18 +619,28 @@ export function SmallCouncil() {
             type="button"
             className="rk-btn rk-btn-primary"
             style={{ width: '100%' }}
-            onClick={() => createCouncilSession({ title: 'New Session' })}
+            onClick={() => createCouncilSession({ title: 'New Moot / Debate', mode: 'moot', mootFormat: 'debate' })}
           >
-            <Plus size={14} /> New Session
+            <Scale size={14} /> New Debate / Moot
           </button>
-          <button
-            type="button"
-            className="rk-btn rk-btn-bronze"
-            style={{ width: '100%' }}
-            onClick={handleCollideRandom}
-          >
-            <Dices size={14} /> Cross-Collision
-          </button>
+          <div style={{ display: 'flex', gap: 6, width: '100%' }}>
+            <button
+              type="button"
+              className="rk-btn"
+              style={{ flex: 1, fontSize: 11.5 }}
+              onClick={() => createCouncilSession({ title: 'New Council Session' })}
+            >
+              <Plus size={13} /> Council
+            </button>
+            <button
+              type="button"
+              className="rk-btn rk-btn-bronze"
+              style={{ flex: 1, fontSize: 11.5 }}
+              onClick={handleCollideRandom}
+            >
+              <Dices size={13} /> Collide
+            </button>
+          </div>
         </div>
 
         <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -456,7 +650,7 @@ export function SmallCouncil() {
           {council.map((c) => {
             const isMoot = c.mode === 'moot';
             const filled = isMoot
-              ? MOOT_PANELS.filter((p) => (c.moot?.[p.key] || '').trim()).length
+              ? DEBATE_PANELS.filter((p) => (c.moot?.[p.key] || '').trim()).length
               : COUNCIL_SEATS.filter((s) => (c.entries?.[s.id] || '').trim()).length;
             const total = isMoot ? 4 : 6;
             return (
@@ -533,15 +727,46 @@ export function SmallCouncil() {
                       <RefreshCw size={13} /> Rotate
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      id="btn-pull-authorities"
-                      className="rk-btn rk-btn-bronze"
-                      title="Auto-pull relevant Scrolls and contradictions matching your motion"
-                      onClick={handlePullAuthorities}
-                    >
-                      <Wand2 size={13} /> Pull Authorities
-                    </button>
+                    <>
+                      <div className="rk-seg" role="tablist" aria-label="Round format">
+                        <button
+                          type="button"
+                          id="btn-format-debate"
+                          className={mootFormat === 'debate' ? 'active' : ''}
+                          style={{ fontSize: 11, padding: '4px 8px' }}
+                          onClick={() => updateSession({ mootFormat: 'debate' })}
+                        >
+                          Debate (BP/AP)
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-format-mootcourt"
+                          className={mootFormat === 'mootcourt' ? 'active' : ''}
+                          style={{ fontSize: 11, padding: '4px 8px' }}
+                          onClick={() => updateSession({ mootFormat: 'mootcourt' })}
+                        >
+                          Moot Court
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        id="btn-audit-brief"
+                        className={`rk-btn ${showAudit ? 'rk-btn-primary' : ''}`}
+                        title="Check for uncited claims, loaded phrasing, contradictions, and generate Bench/POI questions"
+                        onClick={() => setShowAudit((v) => !v)}
+                      >
+                        <Sparkles size={13} /> Audit Brief
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-pull-authorities"
+                        className="rk-btn rk-btn-bronze"
+                        title="Auto-pull relevant Scrolls and contradictions matching your motion"
+                        onClick={handlePullAuthorities}
+                      >
+                        <Wand2 size={13} /> Pull Authorities
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -560,7 +785,9 @@ export function SmallCouncil() {
                 onChange={(e) => updateSession({ question: e.target.value })}
                 placeholder={
                   mode === 'moot'
-                    ? 'Enter the motion or legal issue (e.g., “This House regrets the doctrine of…” or “Does Article 2 apply to…”)…'
+                    ? (mootFormat === 'mootcourt'
+                      ? 'Enter the exact legal issue (e.g., “Whether Article 2(4) prohibits anticipatory self-defense under customary international law…”)…'
+                      : 'Enter the motion (e.g., “This House regrets the doctrine of judicial activism…”)…')
                     : 'State the central dilemma, research thesis, or premise to stress-test…'
                 }
                 rows={2}
@@ -612,9 +839,77 @@ export function SmallCouncil() {
             {/* Either 6-Lens Council OR Debate / Moot Prep Board */}
             {mode === 'moot' ? (
               <>
-                <DebateSpeechTimer />
+                <DebateSpeechTimer key={mootFormat} mootFormat={mootFormat} />
+
+                {showAudit && briefAudit && (
+                  <section
+                    className="rk-panel-card"
+                    id="moot-audit-panel"
+                    style={{
+                      gap: 10,
+                      borderColor: briefAudit.warnings.length ? 'var(--border-crimson)' : 'rgba(110,154,130,0.45)',
+                      background: 'rgba(18,13,11,0.92)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div className="rk-section-title" style={{ margin: 0, color: 'var(--bronze-light)' }}>
+                        Brief Audit &amp; {mootFormat === 'mootcourt' ? 'Hot Bench Questions' : 'POI Stress-Test Bank'}
+                      </div>
+                      <button type="button" className="rk-btn rk-btn-ghost" style={{ padding: '2px 7px', fontSize: 11 }} onClick={() => setShowAudit(false)}>
+                        Hide
+                      </button>
+                    </div>
+                    {briefAudit.warnings.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {briefAudit.warnings.map((w, i) => (
+                          <div key={i} style={{ fontSize: 12.5, color: '#e59c95', lineHeight: 1.45 }}>
+                            • {w.replace(/\*\*/g, '')}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {briefAudit.strengths.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        {briefAudit.strengths.map((s, i) => (
+                          <div key={i} style={{ fontSize: 12.5, color: 'var(--sage)', lineHeight: 1.45 }}>
+                            ✓ {s}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {briefAudit.poiQuestions.length > 0 && (
+                      <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                          {mootFormat === 'mootcourt' ? 'Anticipated Bench Questions' : 'Killer POIs to Prepare For'}
+                        </div>
+                        {briefAudit.poiQuestions.map((q, i) => {
+                          const clean = q.replace(/\*\*/g, '').replace(/\*/g, '');
+                          return (
+                            <div key={i} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, padding: '6px 9px', borderRadius: 6, background: 'rgba(200,155,90,0.07)' }}>
+                              <span style={{ fontSize: 12.5, color: 'var(--text-primary)', lineHeight: 1.45 }}>{clean}</span>
+                              <button
+                                type="button"
+                                className="rk-btn"
+                                style={{ padding: '2px 7px', fontSize: 10.5, flexShrink: 0 }}
+                                onClick={() => {
+                                  const key = mootFormat === 'mootcourt' ? 'weighing' : 'opposition';
+                                  const prev = (activeSession.moot?.[key] || '').trim();
+                                  updateMoot(key, `${prev ? `${prev}\n\n` : ''}- **Q:** ${clean}\n  **A:** `);
+                                  showToast(`Added question to ${mootFormat === 'mootcourt' ? 'Relief & Bench Qs' : 'Opposition / Rebuttal'}`);
+                                }}
+                              >
+                                + Insert
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 <section className="rk-seats-grid">
-                  {MOOT_PANELS.map((panel) => (
+                  {activePanels.map((panel) => (
                     <div
                       key={panel.key}
                       className="rk-seat-card rk-accent-card"
