@@ -14,6 +14,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { formatRelativeTime } from '../db/schema';
@@ -33,6 +34,10 @@ export function SettingsModal() {
     attachmentMeta,
     allTags,
     trash,
+    autoWeaveCfg,
+    updateAutoWeaveConfig,
+    autoWeaveVault,
+    pruneAutoEdges,
     settingsOpen,
     setSettingsOpen,
     settingsTab,
@@ -301,6 +306,91 @@ export function SettingsModal() {
                   <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
                     Restores notes, typed edges, chambers, War Table maps, and Small Council sessions from a previous backup.
                   </div>
+                </div>
+              </div>
+
+              {/* Auto-Weave Relationship Engine Controls */}
+              <div className="rk-panel-card" style={{ padding: 14 }}>
+                <div className="rk-section-title">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Wand2 size={12} style={{ color: 'var(--bronze-light)' }} />
+                    Auto-Weave Intelligence
+                  </span>
+                  <span className="rk-chip rk-chip-mono" style={{ fontSize: 10 }}>
+                    {edges.filter((e) => e.auto).length} auto-woven
+                  </span>
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(autoWeaveCfg?.enabled)}
+                    onChange={(e) => updateAutoWeaveConfig({ enabled: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: 'var(--bronze)' }}
+                  />
+                  Automatically weave typed relationships when importing PDFs, docs, or capturing Whispers
+                </label>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Similarity Threshold</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--bronze-light)' }}>
+                        {Math.round((autoWeaveCfg?.threshold ?? 0.13) * 100)}%
+                      </strong>
+                    </span>
+                    <input
+                      type="range"
+                      min="0.05"
+                      max="0.45"
+                      step="0.01"
+                      value={autoWeaveCfg?.threshold ?? 0.13}
+                      onChange={(e) => updateAutoWeaveConfig({ threshold: parseFloat(e.target.value) })}
+                      style={{ padding: 0, accentColor: 'var(--bronze)' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Max Auto-Links / Scroll</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--bronze-light)' }}>
+                        {autoWeaveCfg?.maxPerNote ?? 4}
+                      </strong>
+                    </span>
+                    <input
+                      type="range"
+                      min="1"
+                      max="8"
+                      step="1"
+                      value={autoWeaveCfg?.maxPerNote ?? 4}
+                      onChange={(e) => updateAutoWeaveConfig({ maxPerNote: parseInt(e.target.value, 10) })}
+                      style={{ padding: 0, accentColor: 'var(--bronze)' }}
+                    />
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    id="btn-settings-weave"
+                    className="rk-btn rk-btn-bronze"
+                    onClick={() => autoWeaveVault()}
+                  >
+                    <Wand2 size={13} /> Weave Entire Vault Now
+                  </button>
+                  <button
+                    type="button"
+                    className="rk-btn"
+                    disabled={edges.filter((e) => e.auto).length === 0}
+                    style={{ color: '#df8078', borderColor: 'var(--border-crimson)' }}
+                    onClick={() => {
+                      const count = edges.filter((e) => e.auto).length;
+                      if (count > 0 && window.confirm(`Remove all ${count} auto-woven links? Your manual links remain untouched.`)) {
+                        pruneAutoEdges();
+                      }
+                    }}
+                  >
+                    <Trash2 size={13} /> Clear Auto-Links ({edges.filter((e) => e.auto).length})
+                  </button>
                 </div>
               </div>
 

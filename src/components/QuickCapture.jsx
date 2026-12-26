@@ -4,10 +4,10 @@ import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
 
 export function QuickCapture() {
-  const { captureOpen, setCaptureOpen, domains, createNote, showToast } = useVault();
+  const { captureOpen, setCaptureOpen, domains, createNote, autoWeaveCfg, autoWeaveNote, showToast } = useVault();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [domainId, setDomainId] = useState('strategy');
+  const [domainId, setDomainId] = useState('');
   const [tags, setTags] = useState('');
   const titleRef = useRef(null);
 
@@ -16,7 +16,7 @@ export function QuickCapture() {
       setTitle('');
       setBody('');
       setTags('');
-      setDomainId(domains[0]?.id || 'strategy');
+      setDomainId(domains[0]?.id || '');
       setTimeout(() => titleRef.current?.focus(), 25);
     }
   }, [captureOpen, domains]);
@@ -31,17 +31,23 @@ export function QuickCapture() {
       .map((t) => t.replace(/^#/, '').trim().toLowerCase())
       .filter(Boolean);
 
-    await createNote(
+    const created = await createNote(
       {
         title: finalTitle,
-        domainId,
+        domainId: domainId || domains[0]?.id,
         maturity: 'whisper',
         tags: tagList,
         content: `# ${finalTitle}\n\n${body.trim()}\n`,
       },
       false
     );
-    showToast(`Sealed Whisper «${finalTitle}»`);
+    let woven = 0;
+    if (created && autoWeaveCfg?.enabled) {
+      woven = await autoWeaveNote(created.id, { ...autoWeaveCfg, silent: true });
+    }
+    if (!woven) {
+      showToast(`Sealed Whisper «${finalTitle}»`);
+    }
     setCaptureOpen(false);
   };
 

@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Box,
   GitBranch,
   Maximize2,
   MessageSquareText,
   Network,
+  Orbit,
   RotateCcw,
   Sparkles,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut,
@@ -16,15 +19,14 @@ import { EDGE_TYPE_MAP, MATURITY_MAP, MATURITY_STAGES } from '../db/schema';
 import { findRelatedNotes, findShortestPath } from '../engine/cognitive';
 import { MarkdownView } from '../engine/markdown';
 import { useVault } from '../state/VaultContext';
+import { ThroneHall3D } from './ThroneHall3D';
 
 /**
  * The centerpiece Red Keep Throne Hall.
- * High-DPI HTML5 Canvas Knowledge Graph overlaid onto our bespoke Great Hall painting.
- * Supports 3 architectural layouts:
- *  - Throne Radial: central Iron Throne apex surrounded by the 6 Chambers
- *  - Organic Force: live velocity-damped spring/repulsion simulation
- *  - Maturity Tiers: Zettelkasten elevation columns (Whisper -> Decree)
- * Also includes BFS "Hidden Bridge" shortest-path discovery and live ego-network inspection.
+ * Features BOTH:
+ *  - 3D Sanctum (Three.js WebGL Great Hall with Iron Throne dais, braziers, rose window & 3D arcs)
+ *  - 2D Constellation (High-DPI Canvas with Throne Radial, Organic Force & Maturity Tiers)
+ * Plus BFS "Hidden Bridge" pathfinder, 1-click Auto-Weave, and live Node Inspector drawer.
  */
 export function ThroneHall() {
   const {
@@ -36,20 +38,27 @@ export function ThroneHall() {
     openNote,
     openOrForgeByTitle,
     createCouncilSession,
+    autoWeaveVault,
+    autoWeaveNote,
     setTagFilter,
   } = useVault();
 
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
 
+  const [viewDim, setViewDim] = useState('3d'); // 3d | 2d
+  const [cameraPreset, setCameraPreset] = useState(null);
+  const [autoDrift, setAutoDrift] = useState(true);
   const [layoutMode, setLayoutMode] = useState('radial'); // radial | force | tiers
   const [selectedId, setSelectedId] = useState(null);
   const [hoveredId, setHoveredId] = useState(null);
   const [edgeTypeFilter, setEdgeTypeFilter] = useState('all'); // all | tension | typed
-  const [showLabels, setShowLabels] = useState(true);
+  const [showLabels, setShowLabels] = useState(false);
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const [bridgeA, setBridgeA] = useState('');
   const [bridgeB, setBridgeB] = useState('');
+
+  const handleWebGLFallback = useCallback(() => setViewDim('2d'), []);
 
   // Camera & physics refs (kept mutable for silky 60fps animation)
   const camRef = useRef({ x: 0, y: 0, zoom: 1 });
@@ -183,11 +192,12 @@ export function ThroneHall() {
     simRef.current.energy = 1;
   }, [visibleNotes, domains, domainMap, layoutMode, vaultIndex]);
 
-  // Resize observer for crisp HiDPI canvas
+  // Resize observer for crisp HiDPI 2D canvas
   useEffect(() => {
+    if (viewDim !== '2d') return undefined;
     const el = containerRef.current;
     const canvas = canvasRef.current;
-    if (!el || !canvas) return;
+    if (!el || !canvas) return undefined;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -199,10 +209,11 @@ export function ThroneHall() {
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [viewDim]);
 
-  // Main render + physics loop
+  // Main 2D render + physics loop
   useEffect(() => {
+    if (viewDim !== '2d') return undefined;
     let rafId = 0;
 
     const tick = () => {
@@ -490,7 +501,7 @@ export function ThroneHall() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [layoutMode, visibleEdges, hoveredId, selectedId, showLabels, domains, domainFilter, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex]);
+  }, [viewDim, layoutMode, visibleEdges, hoveredId, selectedId, showLabels, domains, domainFilter, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex]);
 
   // Pointer helpers (world <-> screen)
   const toWorld = (clientX, clientY) => {
@@ -627,42 +638,80 @@ export function ThroneHall() {
 
   return (
     <div ref={containerRef} className="rk-throne-stage">
-      {/* Atmospheric Red Keep Throne Hall artwork */}
-      <div className={`rk-throne-backdrop ${layoutMode !== 'radial' ? 'subtle' : ''}`} />
-      <div className="rk-throne-vignette" />
+      {/* 3D Sanctum (WebGL Three.js) vs 2D Constellation Canvas */}
+      {viewDim === '3d' ? (
+        <ThroneHall3D
+          visibleNotes={visibleNotes}
+          visibleEdges={visibleEdges}
+          domains={domains}
+          domainMap={domainMap}
+          vaultIndex={vaultIndex}
+          selectedId={selectedId}
+          onSelectId={setSelectedId}
+          onOpenNote={openNote}
+          showLabels={showLabels}
+          bridgePath={bridgePath}
+          bridgeSet={bridgeSet}
+          bridgeEdgeSet={bridgeEdgeSet}
+          domainFilter={domainFilter}
+          cameraPreset={cameraPreset}
+          autoDrift={autoDrift}
+          onWebGLFallback={handleWebGLFallback}
+        />
+      ) : (
+        <>
+          <div className={`rk-throne-backdrop ${layoutMode !== 'radial' ? 'subtle' : ''}`} />
+          <div className="rk-throne-vignette" />
+          <canvas
+            ref={canvasRef}
+            className="rk-graph-canvas"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onDoubleClick={handleDoubleClick}
+            onWheel={handleWheel}
+          />
+        </>
+      )}
 
-      <canvas
-        ref={canvasRef}
-        className="rk-graph-canvas"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
-      />
-
-      {/* Top HUD Controls */}
+      {/* Sleek Top HUD Controls */}
       <div className="rk-throne-hud-top">
         <div className="rk-throne-hud-group">
           <div className="rk-seg rk-hud-panel">
-            <button type="button" className={layoutMode === 'radial' ? 'active' : ''} onClick={() => setLayoutMode('radial')}>
-              <Sparkles size={12.5} /> Throne Radial
+            <button type="button" id="btn-view-3d" className={viewDim === '3d' ? 'active' : ''} onClick={() => setViewDim('3d')}>
+              <Box size={12} /> 3D
             </button>
-            <button type="button" className={layoutMode === 'force' ? 'active' : ''} onClick={() => setLayoutMode('force')}>
-              <Network size={12.5} /> Organic Force
-            </button>
-            <button type="button" className={layoutMode === 'tiers' ? 'active' : ''} onClick={() => setLayoutMode('tiers')}>
-              <Maximize2 size={12.5} /> Maturity Tiers
+            <button type="button" id="btn-view-2d" className={viewDim === '2d' ? 'active' : ''} onClick={() => setViewDim('2d')}>
+              <Network size={12} /> 2D
             </button>
           </div>
 
+          {viewDim === '3d' ? (
+            <div className="rk-seg rk-hud-panel">
+              <button type="button" onClick={() => setCameraPreset({ mode: 'nave', ts: Date.now() })}>Nave</button>
+              <button type="button" onClick={() => setCameraPreset({ mode: 'top', ts: Date.now() })}>Top</button>
+              <button type="button" onClick={() => setCameraPreset({ mode: 'throne', ts: Date.now() })}>Throne</button>
+              <button type="button" className={autoDrift ? 'active' : ''} onClick={() => setAutoDrift((v) => !v)} title="Gentle slow orbital drift">
+                <Orbit size={12} /> Drift
+              </button>
+            </div>
+          ) : (
+            <div className="rk-seg rk-hud-panel">
+              <button type="button" className={layoutMode === 'radial' ? 'active' : ''} onClick={() => setLayoutMode('radial')}>
+                <Sparkles size={12} /> Radial
+              </button>
+              <button type="button" className={layoutMode === 'force' ? 'active' : ''} onClick={() => setLayoutMode('force')}>
+                <Network size={12} /> Force
+              </button>
+              <button type="button" className={layoutMode === 'tiers' ? 'active' : ''} onClick={() => setLayoutMode('tiers')}>
+                <Maximize2 size={12} /> Tiers
+              </button>
+            </div>
+          )}
+
           <div className="rk-seg rk-hud-panel">
-            <button type="button" className={edgeTypeFilter === 'all' ? 'active' : ''} onClick={() => setEdgeTypeFilter('all')}>
-              All Edges
-            </button>
-            <button type="button" className={edgeTypeFilter === 'typed' ? 'active' : ''} onClick={() => setEdgeTypeFilter('typed')}>
-              Typed Only
-            </button>
+            <button type="button" className={edgeTypeFilter === 'all' ? 'active' : ''} onClick={() => setEdgeTypeFilter('all')}>All</button>
+            <button type="button" className={edgeTypeFilter === 'typed' ? 'active' : ''} onClick={() => setEdgeTypeFilter('typed')}>Typed</button>
             <button type="button" className={edgeTypeFilter === 'tension' ? 'active' : ''} onClick={() => setEdgeTypeFilter('tension')}>
               Tensions ({vaultIndex.contradictions.length})
             </button>
@@ -672,6 +721,17 @@ export function ThroneHall() {
         <div className="rk-throne-hud-group">
           <button
             type="button"
+            id="btn-autoweave"
+            className="rk-btn rk-hud-panel rk-btn-bronze"
+            title="Analyze all Scrolls and auto-create typed semantic relationships"
+            onClick={() => autoWeaveVault()}
+          >
+            <Wand2 size={13} />
+            Auto-Weave
+          </button>
+
+          <button
+            type="button"
             id="btn-find-bridge"
             className={`rk-btn rk-hud-panel ${bridgeOpen ? 'rk-btn-bronze' : ''}`}
             onClick={() => {
@@ -679,8 +739,8 @@ export function ThroneHall() {
               if (!bridgeOpen && !bridgeA && selectedId) setBridgeA(selectedId);
             }}
           >
-            <GitBranch size={13.5} />
-            Hidden Bridge
+            <GitBranch size={13} />
+            Bridge
           </button>
 
           <button
@@ -691,27 +751,29 @@ export function ThroneHall() {
             Labels
           </button>
 
-          <div className="rk-hud-panel" style={{ display: 'flex', alignItems: 'center', padding: 2 }}>
-            <button
-              type="button"
-              className="rk-btn-icon"
-              title="Zoom in"
-              onClick={() => { camRef.current.zoom = Math.min(2.6, camRef.current.zoom * 1.18); }}
-            >
-              <ZoomIn size={14} />
-            </button>
-            <button
-              type="button"
-              className="rk-btn-icon"
-              title="Zoom out"
-              onClick={() => { camRef.current.zoom = Math.max(0.35, camRef.current.zoom / 1.18); }}
-            >
-              <ZoomOut size={14} />
-            </button>
-            <button type="button" className="rk-btn-icon" title="Reset camera" onClick={resetCamera}>
-              <RotateCcw size={13.5} />
-            </button>
-          </div>
+          {viewDim === '2d' && (
+            <div className="rk-hud-panel" style={{ display: 'flex', alignItems: 'center', padding: 2 }}>
+              <button
+                type="button"
+                className="rk-btn-icon"
+                title="Zoom in"
+                onClick={() => { camRef.current.zoom = Math.min(2.6, camRef.current.zoom * 1.18); }}
+              >
+                <ZoomIn size={14} />
+              </button>
+              <button
+                type="button"
+                className="rk-btn-icon"
+                title="Zoom out"
+                onClick={() => { camRef.current.zoom = Math.max(0.35, camRef.current.zoom / 1.18); }}
+              >
+                <ZoomOut size={14} />
+              </button>
+              <button type="button" className="rk-btn-icon" title="Reset camera" onClick={resetCamera}>
+                <RotateCcw size={13.5} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -877,7 +939,12 @@ export function ThroneHall() {
                       <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-primary)' }}>
                         {c.note.title}
                       </span>
-                      <span style={{ fontSize: 10, color: c.meta.color, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, color: c.meta.color, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                        {c.edge.auto && (
+                          <span style={{ fontSize: 8.5, padding: '1px 4px', borderRadius: 3, background: 'rgba(200,155,90,0.14)', color: 'var(--bronze-light)', border: '1px solid rgba(200,155,90,0.28)' }}>
+                            auto
+                          </span>
+                        )}
                         {c.isOut ? c.meta.label : c.meta.inverseVerb}
                       </span>
                     </div>
@@ -916,6 +983,14 @@ export function ThroneHall() {
           <div className="rk-node-drawer-footer">
             <button type="button" className="rk-btn rk-btn-primary" style={{ flex: 1 }} onClick={() => openNote(selectedNote.id)}>
               <BookOpen size={13.5} /> Open in Codex
+            </button>
+            <button
+              type="button"
+              className="rk-btn"
+              title="Auto-Weave semantic relationships for this Scroll"
+              onClick={() => autoWeaveNote(selectedNote.id)}
+            >
+              <Wand2 size={13.5} />
             </button>
             <button
               type="button"

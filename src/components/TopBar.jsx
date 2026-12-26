@@ -6,7 +6,11 @@ import { WaxSealIcon } from './Icons';
 const VIEW_META = {
   throne: {
     title: 'The Throne Hall',
-    subtitle: 'Spatial knowledge constellation, centrality & conceptual bridges',
+    subtitle: '3D spatial constellation, auto-woven graph & conceptual bridges',
+  },
+  oracle: {
+    title: 'The Oracle',
+    subtitle: 'Converse directly with your collective repository, PDFs & graph',
   },
   codex: {
     title: 'The Codex',

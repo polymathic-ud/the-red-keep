@@ -29,6 +29,7 @@ import {
   Table2,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -75,6 +76,7 @@ export function CodexEditor() {
     openOrForgeByTitle,
     upsertEdge,
     removeEdge,
+    autoWeaveNote,
     createCouncilSession,
     fetchRevisions,
     fetchAttachments,
@@ -984,19 +986,35 @@ export function CodexEditor() {
                   </button>
                 </form>
 
+                <button
+                  type="button"
+                  id="btn-codex-autoweave"
+                  className="rk-btn"
+                  style={{ width: '100%', padding: '6px 9px', fontSize: 11.5, borderColor: 'var(--border-strong)', color: 'var(--bronze-light)' }}
+                  title="Automatically analyze and link this Scroll to related Scrolls in your vault"
+                  onClick={() => autoWeaveNote(activeNote.id)}
+                >
+                  <Wand2 size={12} /> Auto-Weave This Scroll
+                </button>
+
                 {/* Outgoing links */}
                 <div className="rk-section-box">
                   <div className="rk-section-title">
                     <span>Outgoing ({outgoing.length})</span>
                   </div>
                   {outgoing.length === 0 ? (
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>No outgoing references yet. Type <code>[[</code> in the editor.</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>No outgoing references yet. Type <code>[[</code> or click Auto-Weave.</div>
                   ) : (
                     outgoing.map(({ edge, note, meta }) => (
                       <div key={edge.id} className="rk-link-card" style={{ cursor: 'pointer' }} onClick={() => setActiveNoteId(note.id)}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                           <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-primary)' }}>{note.title}</span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            {edge.auto && (
+                              <span style={{ fontSize: 8.5, padding: '1px 4px', borderRadius: 3, background: 'rgba(200,155,90,0.14)', color: 'var(--bronze-light)', border: '1px solid rgba(200,155,90,0.28)', textTransform: 'uppercase' }}>
+                                auto
+                              </span>
+                            )}
                             <span style={{ fontSize: 9.5, color: meta.color, textTransform: 'uppercase' }}>{meta.label}</span>
                             {!edge.implicit && (
                               <button
@@ -1028,7 +1046,14 @@ export function CodexEditor() {
                       <button key={edge.id} type="button" className="rk-link-card" onClick={() => setActiveNoteId(note.id)}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                           <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-primary)' }}>{note.title}</span>
-                          <span style={{ fontSize: 9.5, color: meta.color, textTransform: 'uppercase' }}>{meta.inverseVerb}</span>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 9.5, color: meta.color, textTransform: 'uppercase' }}>
+                            {edge.auto && (
+                              <span style={{ fontSize: 8.5, padding: '1px 4px', borderRadius: 3, background: 'rgba(200,155,90,0.14)', color: 'var(--bronze-light)', border: '1px solid rgba(200,155,90,0.28)' }}>
+                                auto
+                              </span>
+                            )}
+                            {meta.inverseVerb}
+                          </span>
                         </div>
                         {edge.rationale && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{edge.rationale}</div>}
                       </button>

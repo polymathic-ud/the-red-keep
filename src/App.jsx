@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { ThroneHall } from './components/ThroneHall';
 import { CodexEditor } from './components/CodexEditor';
+import { OracleChat } from './components/OracleChat';
 import { SmallCouncil } from './components/SmallCouncil';
 import { WarTable } from './components/WarTable';
 import { ArchiveForge } from './components/ArchiveForge';
@@ -44,6 +45,7 @@ function RedKeepShell() {
         <div className="rk-stage">
           {activeView === 'throne' && <ThroneHall />}
           {activeView === 'codex' && <CodexEditor />}
+          {activeView === 'oracle' && <OracleChat />}
           {activeView === 'council' && <SmallCouncil />}
           {activeView === 'wartable' && <WarTable />}
           {activeView === 'archive' && <ArchiveForge />}

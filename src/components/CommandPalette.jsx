@@ -5,10 +5,12 @@ import {
   Compass,
   Layers,
   Map as MapIcon,
+  MessageCircle,
   MessageSquareText,
   Plus,
   Search,
   Shuffle,
+  Wand2,
 } from 'lucide-react';
 import { useVault } from '../state/VaultContext';
 
@@ -28,6 +30,7 @@ export function CommandPalette() {
     openDailyChronicle,
     summonRandomNote,
     setCaptureOpen,
+    autoWeaveVault,
     openSettings,
     setZenMode,
   } = useVault();
@@ -50,18 +53,20 @@ export function CommandPalette() {
     const q = query.trim().toLowerCase();
     const actions = [
       { id: 'act-new', group: 'Actions', label: 'Forge New Scroll', icon: Plus, run: () => createNote({ title: q ? query.trim() : 'Untitled Scroll', maturity: 'whisper' }) },
+      { id: 'act-weave', group: 'Actions', label: 'Auto-Weave All Vault Relationships', icon: Wand2, run: () => autoWeaveVault() },
+      { id: 'act-oracle', group: 'Chambers', label: 'Converse with The Oracle (Collective Repo)', icon: MessageCircle, run: () => setActiveView('oracle') },
       { id: 'act-whisper', group: 'Actions', label: 'Quick Capture Whisper', icon: Plus, run: () => setCaptureOpen(true) },
       { id: 'act-daily', group: 'Actions', label: 'Open Today’s Chronicle', icon: CalendarDays, run: () => openDailyChronicle() },
       { id: 'act-random', group: 'Actions', label: 'Serendipity Walk (Random Scroll)', icon: Shuffle, run: () => summonRandomNote() },
       { id: 'act-zen', group: 'Actions', label: 'Toggle Focus / Zen Writing Mode (⌘⇧F)', icon: BookOpen, run: () => setZenMode((v) => !v) },
-      { id: 'act-throne', group: 'Chambers', label: 'Go to Throne Hall', icon: Compass, run: () => setActiveView('throne') },
+      { id: 'act-throne', group: 'Chambers', label: 'Go to 3D Throne Hall', icon: Compass, run: () => setActiveView('throne') },
       { id: 'act-codex', group: 'Chambers', label: 'Go to The Codex', icon: BookOpen, run: () => setActiveView('codex') },
       { id: 'act-council', group: 'Chambers', label: 'Go to Small Council', icon: MessageSquareText, run: () => setActiveView('council') },
       { id: 'act-wartable', group: 'Chambers', label: 'Go to War Table', icon: MapIcon, run: () => setActiveView('wartable') },
       { id: 'act-archive', group: 'Chambers', label: 'Go to Archive & Forge', icon: Layers, run: () => setActiveView('archive') },
       { id: 'act-tags', group: 'Actions', label: 'Manage Sigils (Rename / Merge / Delete Tags)', icon: Layers, run: () => openSettings('tags') },
       { id: 'act-trash', group: 'Actions', label: 'Open Trash (Recover Deleted Scrolls)', icon: Layers, run: () => openSettings('trash') },
-      { id: 'act-settings', group: 'Actions', label: 'Import PDF / Document / Vault Settings', icon: Layers, run: () => openSettings('vault') },
+      { id: 'act-settings', group: 'Actions', label: 'Import PDF / Auto-Weave / Vault Settings', icon: Layers, run: () => openSettings('vault') },
     ];
 
     const matchedNotes = notes
@@ -107,7 +112,7 @@ export function CommandPalette() {
     const matchedActions = actions.filter((a) => !q || a.label.toLowerCase().includes(q) || a.id === 'act-new');
 
     return [...matchedNotes, ...matchedMaps, ...matchedCouncil, ...matchedActions];
-  }, [query, notes, maps, council, domainMap, createNote, openNote, setActiveView, setActiveMapId, setActiveCouncilId, openDailyChronicle, summonRandomNote, setCaptureOpen, openSettings, setZenMode]);
+  }, [query, notes, maps, council, domainMap, createNote, openNote, setActiveView, setActiveMapId, setActiveCouncilId, openDailyChronicle, summonRandomNote, setCaptureOpen, autoWeaveVault, openSettings, setZenMode]);
 
   if (!paletteOpen) return null;
 

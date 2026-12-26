@@ -6,10 +6,12 @@ import {
   Flame,
   Layers,
   Map as MapIcon,
+  MessageCircle,
   MessageSquareText,
   Pencil,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { useVault } from '../state/VaultContext';
 import { ThroneCrest } from './Icons';
@@ -20,6 +22,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
     domains,
     council,
     maps,
+    oracleThreads,
     vaultIndex,
     allTags,
     activeView,
@@ -30,6 +33,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
     setTagFilter,
     openDailyChronicle,
     summonRandomNote,
+    autoWeaveVault,
     openSettings,
   } = useVault();
 
@@ -54,6 +58,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
 
   const navItems = [
     { id: 'throne', label: 'Throne Hall', icon: Compass, count: notes.length },
+    { id: 'oracle', label: 'The Oracle', icon: MessageCircle, count: oracleThreads.length || null },
     { id: 'codex', label: 'The Codex', icon: BookOpen, count: notes.length },
     { id: 'council', label: 'Small Council', icon: MessageSquareText, count: council.length },
     { id: 'wartable', label: 'War Table', icon: MapIcon, count: maps.length },
@@ -103,6 +108,18 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
         <div className="rk-nav-section-label" style={{ marginTop: 8 }}>
           <span>Rituals</span>
         </div>
+        <button
+          type="button"
+          className="rk-nav-item"
+          onClick={() => {
+            autoWeaveVault();
+            onCloseMobile?.();
+          }}
+          title="Analyze all Scrolls and automatically create typed relationships"
+        >
+          <Sparkles size={15} strokeWidth={1.7} style={{ color: 'var(--bronze-light)' }} />
+          <span>Auto-Weave Links</span>
+        </button>
         <button
           type="button"
           className="rk-nav-item"

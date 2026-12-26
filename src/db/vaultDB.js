@@ -5,10 +5,10 @@
  */
 
 const DB_NAME = 'red_keep_vault_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
-const STORES = ['notes', 'edges', 'domains', 'maps', 'council', 'revisions', 'attachments', 'trash'];
-const JSON_EXPORT_STORES = ['notes', 'edges', 'domains', 'maps', 'council', 'revisions'];
+const STORES = ['notes', 'edges', 'domains', 'maps', 'council', 'revisions', 'attachments', 'trash', 'oracle'];
+const JSON_EXPORT_STORES = ['notes', 'edges', 'domains', 'maps', 'council', 'revisions', 'oracle'];
 
 let dbPromise = null;
 
@@ -148,7 +148,7 @@ export async function exportEntireVault() {
 }
 
 export async function loadVaultData() {
-  const [notes, edges, domains, maps, council, attachmentMeta, trash] = await Promise.all([
+  const [notes, edges, domains, maps, council, attachmentMeta, trash, oracle] = await Promise.all([
     getAllRecords('notes'),
     getAllRecords('edges'),
     getAllRecords('domains'),
@@ -156,7 +156,9 @@ export async function loadVaultData() {
     getAllRecords('council'),
     getAttachmentMetaList(),
     getAllRecords('trash'),
+    getAllRecords('oracle'),
   ]);
   trash.sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
-  return { notes, edges, domains, maps, council, attachmentMeta, trash };
+  oracle.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return { notes, edges, domains, maps, council, attachmentMeta, trash, oracle };
 }

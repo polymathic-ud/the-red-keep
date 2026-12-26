@@ -53,18 +53,17 @@ Default **Houses & Wings (Domains)** organize the Keep around six customizable c
 
 ---
 
-## The Five Chambers & How to Use Them
+## The Six Chambers & How to Use Them
 
-### 1. The Throne Hall (Knowledge Graph)
-An interactive high-DPI HTML5 Canvas constellation layered over the Red Keep Great Hall.
-- **Three Layout Modes:**
-  - **Throne Radial:** Sovereign **Iron Throne** center encircled by the six Chamber wings. High-maturity **Decrees** and pinned Scrolls sit closest to the throne.
-  - **Organic Force:** Live velocity-damped spring/repulsion physics simulation you can drag and rearrange.
-  - **Maturity Tiers:** Vertical columns from *Whisper* → *Scroll* → *Tome* → *Decree*.
-- **Edge Filters:** Toggle between **All Edges**, **Typed Only**, and **Tensions** (`contradicts` / `questions`).
-- **Hidden Bridge Pathfinder:** Click **Hidden Bridge**, pick an origin and destination Scroll, and the shortest BFS conceptual path illuminates across the graph with a clickable hop-by-hop ribbon.
-- **Node Inspector Drawer:** Click any node to preview its prose, centrality score (**PageRank `PR`**), typed connections, and unlinked semantic echoes; jump straight into **Codex**, **Small Council**, or **Hidden Bridge**.
-- **Mouse controls:** Drag background to pan · Scroll wheel to zoom · Drag any node to reposition · **Double-click** a node to open it in The Codex · Reset button centers the view.
+### 1. The Throne Hall (3D Sanctum & 2D Knowledge Graph)
+An interactive Three.js **3D Great Hall** (with seamless **`3D | 2D`** switching to the high-DPI HTML5 Canvas fallback) featuring the octagonal obsidian dais, stylized Iron Throne monolith, flickering braziers, rose window halo, floating dust motes, and curved 3D relationship arcs.
+- **3D Sanctum Controls:** Orbit, pan, and zoom smoothly through your constellation. Jump between **`Nave`**, **`Top`**, and **`Throne`** camera presets, or toggle slow **`Drift`** auto-orbit. Nodes scale by **PageRank** centrality, elevate by maturity, and crown Decrees/pinned Scrolls with golden rings.
+- **2D Layout Modes:** Switch to **`2D`** for *Throne Radial*, *Organic Force* physics, or *Maturity Tiers* columns.
+- **Auto-Weave Button:** Click **`Auto-Weave`** in the top bar (or the wand icon inside any selected node's Inspector) to automatically analyze your Scrolls and forge typed semantic links (`supports`, `contradicts`, `questions`, `derives_from`, `analogizes`, `inspires`) with confidence scores and human-readable rationales.
+- **Edge Filters:** Toggle between **All**, **Typed**, and **Tensions** (`contradicts` / `questions`).
+- **Hidden Bridge Pathfinder:** Click **`Bridge`**, pick an origin and destination Scroll, and the shortest BFS conceptual path illuminates in gold across both 3D and 2D views with a clickable hop-by-hop ribbon.
+- **Node Inspector Drawer:** Click any node to preview its prose, centrality score (**PageRank `PR`**), typed connections (with `auto` badges on auto-woven links), and unlinked semantic echoes; jump straight into **Codex**, **Auto-Weave**, **Council**, or **Bridge**.
+- **Mouse controls:** Drag to orbit (3D) or pan (2D) · Scroll wheel to zoom · **Double-click** any node to open it in The Codex.
 
 ### 2. The Codex (Writing, Linking & Attachments)
 A three-column Second-Brain editor built for atomic thinking and refactoring.
@@ -119,8 +118,22 @@ An infinite pan/zoom carved-slate spatial board for mapping essays, product stra
 - **Diagnostics & Hubs:** **Crown Hubs** ranked strictly by PageRank centrality, **Un-forged `[[Links]]`** with 1-click **Forge Scroll**, **Dialectical Tensions** with 1-click **Resolve in Council**, and **Unlinked Orphans**.
 - **Synthesis Queue:** Prioritizes older or under-linked Whispers and Scrolls ready to refine or promote.
 
+### 6. The Oracle (Converse with the Collective Repo)
+A dedicated 3-column conversational workspace grounded directly in your entire archive—every Scroll, extracted PDF `Page N` chunk, tag, and typed graph relationship.
+- **100% Offline Hybrid RAG:** Uses local BM25 ranking + title/tag/phrase boosts + 1-hop graph expansion to retrieve the most relevant passages and synthesize cited answers with clickable `[[Scroll]]` links and a live **Retrieved Sources** panel (match `%`, PDF page label, excerpts, and graph context).
+- **Optional Live AI Upgrade:** Configure an OpenAI-compatible key, Google Gemini key, or local Ollama endpoint in **Settings → AI Bridge** and The Oracle automatically upgrades to live generative answers strictly grounded in your retrieved passages.
+- **Scope Filtering & Persistence:** Query the **Entire Repo** or isolate a single **Chamber**. All conversation threads save locally in IndexedDB (`oracle` store).
+- **Seal as Decree:** Turn any Oracle response into a permanent linked **Decree** wired with `derives_from` edges to every cited Scroll.
+
+### Auto-Weave Relationship Engine
+Eliminates manual linking when your vault grows:
+- **Automatic on Import & Capture:** Importing PDFs, Word docs, Markdown, or saving a Quick Capture Whisper automatically analyzes similarity (TF-IDF cosine, shared non-generic tags, title mentions, discourse cues for contrasts/questions/derivations/analogies, and cross-domain bridges) and creates typed edges flagged `auto: true`.
+- **On-Demand Triggers:** Click **Auto-Weave** in the Throne Hall, **Auto-Weave Links** in the Sidebar, **Auto-Weave This Scroll** in The Codex **Links** tab, or run it via **`⌘ + K`**.
+- **Full Control (`Settings → Vault I/O`):** Toggle auto-weaving on import, tune the **Similarity Threshold** (`5–45%`) and **Max Auto-Links / Scroll** (`1–8`), run **Weave Entire Vault Now**, or **Clear Auto-Links** without touching any manual relationships.
+
 ### Rituals & Sidebar Navigation
 - **Daily Chronicle:** Opens or creates today's dated journal Scroll (`Chronicle YYYY-MM-DD`).
+- **Auto-Weave Links:** Analyzes all Scrolls and creates missing typed semantic connections.
 - **Serendipity Walk:** Jumps to a random Scroll to spark unexpected collisions.
 - **Sigils (`#tags`):** Filter by any tag, expand beyond the top 14 with **`+N more` / `Show less`**, or click the pencil icon to open the **Global Tag Manager**.
 
@@ -191,7 +204,7 @@ Open **Settings → Vault I/O** (drag & drop or **Choose Files**) to import file
 
 ## Backups, Trash & Privacy
 
-- **100% Local-First:** Everything persists in your browser's **IndexedDB** (`red_keep_vault_db`, schema v3: `notes`, `edges`, `domains`, `maps`, `council`, `revisions`, `attachments`, `trash`). No accounts, telemetry, or external backend required.
+- **100% Local-First:** Everything persists in your browser's **IndexedDB** (`red_keep_vault_db`, schema v4: `notes`, `edges`, `domains`, `maps`, `council`, `oracle`, `revisions`, `attachments`, `trash`). No accounts, telemetry, or external backend required.
 - **Trash Recovery (`Settings → Trash`):** Deleted Scrolls are soft-deleted with their relationship edges preserved so you can **Restore**, **Delete Forever**, or **Empty Trash** anytime.
 - **Exports (`Settings → Vault I/O`):**
   - **Obsidian Markdown (`.zip`):** Exports every Scroll grouped into Chamber folders with full YAML frontmatter and typed relation references—ready for Obsidian or Logseq.

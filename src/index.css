@@ -655,12 +655,13 @@ a:hover {
 }
 
 .rk-hud-panel {
-  background: var(--bg-glass);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(26, 20, 17, 0.80) 0%, rgba(16, 12, 10, 0.86) 100%);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+  border: 1px solid rgba(214, 186, 150, 0.16);
+  border-top-color: rgba(235, 210, 175, 0.24);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md), var(--shadow-inset-top);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(242, 218, 184, 0.08);
 }
 
 .rk-throne-stats {
@@ -1208,20 +1209,25 @@ a:hover {
 }
 
 .rk-link-card {
-  padding: 8px 10px;
+  padding: 9px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  background: linear-gradient(180deg, rgba(31, 25, 21, 0.92) 0%, rgba(23, 19, 16, 0.92) 100%);
+  box-shadow: var(--shadow-inset-top), 0 2px 6px rgba(0, 0, 0, 0.24);
   display: flex;
   flex-direction: column;
   gap: 4px;
   text-align: left;
   width: 100%;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast),
+    transform var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .rk-link-card:hover {
   border-color: var(--border-strong);
-  background: var(--bg-elevated);
+  background: linear-gradient(180deg, rgba(39, 32, 27, 0.96) 0%, rgba(29, 24, 20, 0.96) 100%);
+  box-shadow: var(--shadow-inset-top), 0 6px 16px rgba(0, 0, 0, 0.36);
+  transform: translateY(-1px);
 }
 
 /* ==========================================================================
@@ -1278,12 +1284,18 @@ a:hover {
 .rk-seat-card {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: linear-gradient(180deg, rgba(31, 25, 21, 0.94) 0%, rgba(22, 18, 15, 0.96) 100%);
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 11px;
-  box-shadow: var(--shadow-inset-top);
+  box-shadow: var(--shadow-inset-top), 0 6px 18px rgba(0, 0, 0, 0.30);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.rk-seat-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-inset-top), 0 10px 26px rgba(0, 0, 0, 0.42);
 }
 
 .rk-seat-header {
@@ -1609,10 +1621,155 @@ a:hover {
   margin: 4px 0;
 }
 
+/* ==========================================================================
+   THE ORACLE (Conversational Collective Repo / Hybrid RAG)
+   ========================================================================== */
+
+.rk-oracle-layout {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 292px;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.rk-oracle-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(200, 155, 90, 0.08) 0%, transparent 52%),
+    radial-gradient(ellipse at 50% 100%, rgba(160, 52, 45, 0.06) 0%, transparent 48%),
+    var(--bg-base);
+}
+
+.rk-oracle-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rk-oracle-welcome {
+  margin: auto;
+  max-width: 620px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 24px 16px;
+}
+
+.rk-oracle-starters {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.rk-oracle-starter {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  text-align: left;
+  padding: 12px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(31, 25, 21, 0.88) 0%, rgba(21, 17, 14, 0.92) 100%);
+  box-shadow: var(--shadow-inset-top), 0 4px 12px rgba(0, 0, 0, 0.28);
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+  transition: border-color var(--transition-fast), transform var(--transition-fast),
+    color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.rk-oracle-starter:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, rgba(38, 31, 26, 0.94) 0%, rgba(26, 21, 17, 0.96) 100%);
+}
+
+.rk-oracle-msg {
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-inset-top), 0 4px 14px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rk-oracle-msg.user {
+  max-width: 640px;
+  margin-right: 0;
+  margin-left: auto;
+  background: linear-gradient(180deg, rgba(166, 52, 45, 0.20) 0%, rgba(112, 34, 29, 0.16) 100%);
+  border-color: rgba(196, 69, 61, 0.30);
+}
+
+.rk-oracle-msg.assistant {
+  margin-left: 0;
+  margin-right: auto;
+  background: linear-gradient(180deg, rgba(28, 22, 19, 0.95) 0%, rgba(20, 16, 14, 0.95) 100%);
+  border-color: var(--border-subtle);
+}
+
+.rk-oracle-msg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rk-oracle-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-hairline);
+  background: linear-gradient(180deg, rgba(19, 15, 13, 0.92) 0%, rgba(14, 11, 9, 0.98) 100%);
+  flex-shrink: 0;
+}
+
+.rk-oracle-composer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  font-size: 13.5px;
+  line-height: 1.5;
+  padding: 10px 13px;
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.rk-oracle-composer textarea:focus-visible {
+  border-color: var(--border-strong);
+}
+
 /* Responsive adjustments */
 @media (max-width: 1320px) {
   .rk-codex-layout {
     grid-template-columns: 204px minmax(0, 1fr) 244px;
+  }
+  .rk-oracle-layout {
+    grid-template-columns: 214px minmax(0, 1fr) 252px;
   }
   .rk-sidebar {
     width: 224px;
@@ -1625,6 +1782,12 @@ a:hover {
 @media (max-width: 1120px) {
   .rk-codex-layout {
     grid-template-columns: 215px minmax(0, 1fr) 0px;
+  }
+  .rk-oracle-layout {
+    grid-template-columns: 206px minmax(0, 1fr);
+  }
+  .rk-oracle-layout .rk-inspector {
+    display: none;
   }
   .rk-seats-grid {
     grid-template-columns: 1fr;
@@ -1664,6 +1827,15 @@ a:hover {
   }
   .rk-note-list-rail {
     display: none;
+  }
+  .rk-oracle-layout {
+    grid-template-columns: 1fr;
+  }
+  .rk-oracle-layout .rk-council-rail {
+    display: none;
+  }
+  .rk-oracle-starters {
+    grid-template-columns: 1fr;
   }
   .rk-council-layout {
     grid-template-columns: 1fr;

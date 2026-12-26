@@ -10,6 +10,12 @@ import {
   putRecord,
   replaceEntireVault,
 } from '../db/vaultDB';
+import {
+  computeAutoEdgesForNote,
+  computeAutoEdgesForVault,
+  loadAutoWeaveConfig,
+  saveAutoWeaveConfig,
+} from '../engine/autoWeaver';
 import { buildVaultIndex } from '../engine/cognitive';
 import { buildAttachmentRecord, ingestFiles, MAX_ATTACHMENT_BYTES } from '../engine/documentImporter';
 import { extractInlineTags, removeInlineTag, replaceInlineTag, sanitizeTag } from '../engine/wikilinkParser';
@@ -25,9 +31,11 @@ export function VaultProvider({ children }) {
   const [council, setCouncil] = useState([]);
   const [attachmentMeta, setAttachmentMeta] = useState([]);
   const [trash, setTrash] = useState([]);
+  const [oracleThreads, setOracleThreads] = useState([]);
+  const [autoWeaveCfg, setAutoWeaveCfg] = useState(() => loadAutoWeaveConfig());
 
   // Navigation & UI state
-  const [activeView, setActiveView] = useState('throne'); // throne | codex | council | wartable | archive
+  const [activeView, setActiveView] = useState('throne'); // throne | codex | oracle | council | wartable | archive
   const [activeNoteId, setActiveNoteIdState] = useState(null);
   const [navHistory, setNavHistory] = useState({ stack: [], idx: -1 });
   const [domainFilter, setDomainFilter] = useState(null); // null = all chambers
@@ -41,6 +49,7 @@ export function VaultProvider({ children }) {
   const [toast, setToast] = useState(null);
   const [activeCouncilId, setActiveCouncilId] = useState(null);
   const [activeMapId, setActiveMapId] = useState(null);
+  const [activeOracleId, setActiveOracleId] = useState(null);
 
   const openSettings = useCallback((tab = 'vault') => {
     setSettingsTab(tab);
@@ -84,10 +93,15 @@ export function VaultProvider({ children }) {
   const toastTimer = useRef(null);
   const revisionTimer = useRef(null);
   const notesRef = useRef([]);
+  const edgesRef = useRef([]);
 
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
+
+  useEffect(() => {
+    edgesRef.current = edges;
+  }, [edges]);
 
   const showToast = useCallback((message, tone = 'default') => {
     setToast({ message, tone, id: Date.now() });
@@ -112,6 +126,7 @@ export function VaultProvider({ children }) {
           await replaceEntireVault(seed);
           if (cancelled) return;
           notesRef.current = seed.notes;
+          edgesRef.current = seed.edges;
           setDomains(seed.domains);
           setNotes(seed.notes);
           setEdges(seed.edges);
@@ -119,11 +134,13 @@ export function VaultProvider({ children }) {
           setCouncil(seed.council);
           setAttachmentMeta([]);
           setTrash([]);
+          setOracleThreads([]);
           const firstId = seed.notes[0]?.id || null;
           setActiveNoteIdState(firstId);
           setNavHistory(firstId ? { stack: [firstId], idx: 0 } : { stack: [], idx: -1 });
           setActiveMapId(seed.maps[0]?.id || null);
           setActiveCouncilId(seed.council[0]?.id || null);
+          setActiveOracleId(null);
         } else {
           if (cancelled) return;
           const loadedDomains = data.domains.length ? data.domains : DEFAULT_DOMAINS;
@@ -142,6 +159,7 @@ export function VaultProvider({ children }) {
             }
           }
           notesRef.current = repairedNotes;
+          edgesRef.current = data.edges;
           setDomains(loadedDomains);
           setNotes(repairedNotes);
           setEdges(data.edges);
@@ -149,11 +167,13 @@ export function VaultProvider({ children }) {
           setCouncil(data.council);
           setAttachmentMeta(data.attachmentMeta || []);
           setTrash(data.trash || []);
+          setOracleThreads(data.oracle || []);
           const firstId = repairedNotes[0]?.id || null;
           setActiveNoteIdState(firstId);
           setNavHistory(firstId ? { stack: [firstId], idx: 0 } : { stack: [], idx: -1 });
           setActiveMapId(data.maps[0]?.id || null);
           setActiveCouncilId(data.council[0]?.id || null);
+          setActiveOracleId(data.oracle?.[0]?.id || null);
         }
       } catch (err) {
         console.error('Vault load error:', err);
@@ -495,12 +515,90 @@ export function VaultProvider({ children }) {
     showToast('Removed attachment');
   }, [showToast]);
 
+  const updateAutoWeaveConfig = useCallback((patch) => {
+    setAutoWeaveCfg((prev) => saveAutoWeaveConfig({ ...prev, ...patch }));
+  }, []);
+
+  const autoWeaveNote = useCallback(async (noteId, opts) => {
+    const allNotes = notesRef.current;
+    const target = allNotes.find((n) => n.id === noteId);
+    if (!target) return 0;
+    const freshIndex = buildVaultIndex(allNotes, edgesRef.current);
+    const created = computeAutoEdgesForNote(target, allNotes, freshIndex, edgesRef.current, opts || autoWeaveCfg);
+    if (!created.length) {
+      if (!opts?.silent) showToast('No strong new relationships found for this Scroll.');
+      return 0;
+    }
+    edgesRef.current = [...edgesRef.current, ...created];
+    setEdges(edgesRef.current);
+    for (const e of created) await putRecord('edges', e);
+    showToast(`Auto-wove ${created.length} relationship${created.length === 1 ? '' : 's'} for «${target.title}»`);
+    return created.length;
+  }, [autoWeaveCfg, showToast]);
+
+  const autoWeaveVault = useCallback(async (opts) => {
+    const allNotes = notesRef.current;
+    if (allNotes.length < 2) {
+      showToast('Add at least 2 Scrolls to auto-weave relationships.', 'warn');
+      return 0;
+    }
+    const freshIndex = buildVaultIndex(allNotes, edgesRef.current);
+    const created = computeAutoEdgesForVault(allNotes, freshIndex, edgesRef.current, opts || autoWeaveCfg);
+    if (!created.length) {
+      showToast('Your vault is already richly woven at this threshold.');
+      return 0;
+    }
+    edgesRef.current = [...edgesRef.current, ...created];
+    setEdges(edgesRef.current);
+    for (const e of created) await putRecord('edges', e);
+    showToast(`Auto-wove ${created.length} new typed relationship${created.length === 1 ? '' : 's'} across the Keep`);
+    return created.length;
+  }, [autoWeaveCfg, showToast]);
+
+  const pruneAutoEdges = useCallback(async () => {
+    const autoEdges = edgesRef.current.filter((e) => e.auto);
+    if (!autoEdges.length) {
+      showToast('No auto-woven links to clear.');
+      return 0;
+    }
+    const kept = edgesRef.current.filter((e) => !e.auto);
+    edgesRef.current = kept;
+    setEdges(kept);
+    for (const e of autoEdges) await deleteRecord('edges', e.id);
+    showToast(`Cleared ${autoEdges.length} auto-woven link${autoEdges.length === 1 ? '' : 's'} (manual links preserved)`);
+    return autoEdges.length;
+  }, [showToast]);
+
   const importDocumentsBatch = useCallback(async (fileList, targetDomainId, onProgress) => {
     const result = await ingestFiles(fileList, domains, targetDomainId || domainFilter || domains[0]?.id, onProgress);
+    let autoCount = 0;
     if (result.notes.length) {
-      setNotes((prev) => [...result.notes, ...prev]);
+      const nextNotes = [...result.notes, ...notesRef.current];
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
       for (const n of result.notes) await putRecord('notes', n);
       setActiveNoteId(result.notes[0].id);
+
+      // Automatically analyze & create typed semantic relationships for newly imported files!
+      if (autoWeaveCfg.enabled && nextNotes.length >= 2) {
+        onProgress?.('Auto-weaving semantic relationships…');
+        const workingEdges = [...edgesRef.current];
+        const freshIndex = buildVaultIndex(nextNotes, workingEdges);
+        const created = [];
+        for (const importedNote of result.notes) {
+          const found = computeAutoEdgesForNote(importedNote, nextNotes, freshIndex, workingEdges, autoWeaveCfg);
+          for (const e of found) {
+            created.push(e);
+            workingEdges.push(e);
+          }
+        }
+        if (created.length) {
+          edgesRef.current = workingEdges;
+          setEdges(workingEdges);
+          for (const e of created) await putRecord('edges', e);
+          autoCount = created.length;
+        }
+      }
     }
     if (result.attachments.length) {
       for (const att of result.attachments) await putRecord('attachments', att);
@@ -508,12 +606,12 @@ export function VaultProvider({ children }) {
       setAttachmentMeta((prev) => [...metas, ...prev]);
     }
     if (result.errors.length) {
-      showToast(`Imported ${result.notes.length} (${result.errors.length} failed)`, 'warn');
+      showToast(`Imported ${result.notes.length} (${result.errors.length} failed)${autoCount ? ` · auto-linked ${autoCount}` : ''}`, 'warn');
     } else if (result.notes.length) {
-      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'} into the Keep`);
+      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'}${autoCount ? ` · auto-wove ${autoCount} links` : ''}`);
     }
     return result;
-  }, [domains, domainFilter, showToast]);
+  }, [domains, domainFilter, autoWeaveCfg, setActiveNoteId, showToast]);
 
   const attachmentCountsByNote = useMemo(() => {
     const counts = new Map();
@@ -681,16 +779,78 @@ export function VaultProvider({ children }) {
     }
   }, [activeCouncilId, council]);
 
+  // Oracle Chat Threads CRUD
+  const saveOracleThread = useCallback(async (thread) => {
+    const record = { ...thread, updatedAt: Date.now() };
+    setOracleThreads((prev) => {
+      const idx = prev.findIndex((t) => t.id === record.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        next.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        return next;
+      }
+      return [record, ...prev];
+    });
+    await putRecord('oracle', record);
+    return record;
+  }, []);
+
+  const createOracleThread = useCallback(async (partial = {}) => {
+    const now = Date.now();
+    const record = {
+      id: createId('orc'),
+      title: partial.title || 'New Inquiry',
+      scopeDomainId: partial.scopeDomainId || '',
+      messages: partial.messages || [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await saveOracleThread(record);
+    setActiveOracleId(record.id);
+    setActiveView('oracle');
+    return record;
+  }, [saveOracleThread]);
+
+  const deleteOracleThread = useCallback(async (id) => {
+    setOracleThreads((prev) => prev.filter((t) => t.id !== id));
+    await deleteRecord('oracle', id);
+    if (activeOracleId === id) {
+      setActiveOracleId(oracleThreads.find((t) => t.id !== id)?.id || null);
+    }
+  }, [activeOracleId, oracleThreads]);
+
   // Bulk import / reset
   const importNotesBatch = useCallback(async (newNotes) => {
     if (!newNotes.length) return;
-    setNotes((prev) => [...newNotes, ...prev]);
+    const nextNotes = [...newNotes, ...notesRef.current];
+    notesRef.current = nextNotes;
+    setNotes(nextNotes);
     for (const n of newNotes) {
       await putRecord('notes', n);
     }
     setActiveNoteId(newNotes[0].id);
+    if (autoWeaveCfg.enabled && nextNotes.length >= 2) {
+      const workingEdges = [...edgesRef.current];
+      const freshIndex = buildVaultIndex(nextNotes, workingEdges);
+      const created = [];
+      for (const importedNote of newNotes) {
+        const found = computeAutoEdgesForNote(importedNote, nextNotes, freshIndex, workingEdges, autoWeaveCfg);
+        for (const e of found) {
+          created.push(e);
+          workingEdges.push(e);
+        }
+      }
+      if (created.length) {
+        edgesRef.current = workingEdges;
+        setEdges(workingEdges);
+        for (const e of created) await putRecord('edges', e);
+      }
+      showToast(`Imported ${newNotes.length} scroll${newNotes.length === 1 ? '' : 's'}${created.length ? ` · auto-wove ${created.length} links` : ''}`);
+      return;
+    }
     showToast(`Imported ${newNotes.length} scroll${newNotes.length === 1 ? '' : 's'} into the Keep`);
-  }, [showToast]);
+  }, [autoWeaveCfg, setActiveNoteId, showToast]);
 
   const replaceVaultFromSnapshot = useCallback(async (snapshot) => {
     const normalized = {
@@ -700,18 +860,23 @@ export function VaultProvider({ children }) {
       maps: snapshot.maps || [],
       council: snapshot.council || [],
       revisions: snapshot.revisions || [],
+      oracle: snapshot.oracle || [],
     };
     await replaceEntireVault(normalized);
+    notesRef.current = normalized.notes;
+    edgesRef.current = normalized.edges;
     setDomains(normalized.domains);
     setNotes(normalized.notes);
     setEdges(normalized.edges);
     setMaps(normalized.maps);
     setCouncil(normalized.council);
+    setOracleThreads(normalized.oracle);
     setActiveNoteId(normalized.notes[0]?.id || null);
     setActiveMapId(normalized.maps[0]?.id || null);
     setActiveCouncilId(normalized.council[0]?.id || null);
+    setActiveOracleId(normalized.oracle[0]?.id || null);
     showToast('Vault restored from snapshot');
-  }, [showToast]);
+  }, [setActiveNoteId, showToast]);
 
   const resetToSeed = useCallback(async () => {
     const seed = buildSeedVault();
@@ -733,9 +898,11 @@ export function VaultProvider({ children }) {
     domains,
     maps,
     council,
+    oracleThreads,
     attachmentMeta,
     attachmentCountsByNote,
     trash,
+    autoWeaveCfg,
     vaultIndex,
     allTags,
     activeView,
@@ -767,6 +934,8 @@ export function VaultProvider({ children }) {
     setActiveCouncilId,
     activeMapId,
     setActiveMapId,
+    activeOracleId,
+    setActiveOracleId,
     toast,
     showToast,
     createNote,
@@ -786,6 +955,10 @@ export function VaultProvider({ children }) {
     attachFileToNote,
     removeAttachment,
     importDocumentsBatch,
+    updateAutoWeaveConfig,
+    autoWeaveNote,
+    autoWeaveVault,
+    pruneAutoEdges,
     upsertEdge,
     removeEdge,
     saveDomain,
@@ -796,6 +969,9 @@ export function VaultProvider({ children }) {
     saveCouncilSession,
     createCouncilSession,
     deleteCouncilSession,
+    saveOracleThread,
+    createOracleThread,
+    deleteOracleThread,
     importNotesBatch,
     replaceVaultFromSnapshot,
     resetToSeed,
