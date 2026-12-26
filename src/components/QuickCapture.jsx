@@ -4,10 +4,11 @@ import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
 
 export function QuickCapture() {
-  const { captureOpen, setCaptureOpen, domains, createNote, autoWeaveCfg, autoWeaveNote, showToast } = useVault();
+  const { captureOpen, setCaptureOpen, domains, domainFilter, areaFilter, createNote, autoWeaveCfg, autoWeaveNote, showToast } = useVault();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [domainId, setDomainId] = useState('');
+  const [area, setArea] = useState('');
   const [tags, setTags] = useState('');
   const titleRef = useRef(null);
 
@@ -16,12 +17,16 @@ export function QuickCapture() {
       setTitle('');
       setBody('');
       setTags('');
-      setDomainId(domains[0]?.id || '');
+      setDomainId(domainFilter || domains[0]?.id || '');
+      setArea(areaFilter || '');
       setTimeout(() => titleRef.current?.focus(), 25);
     }
-  }, [captureOpen, domains]);
+  }, [captureOpen, domains, domainFilter, areaFilter]);
 
   if (!captureOpen) return null;
+
+  const activeDom = domains.find((d) => d.id === domainId);
+  const domAreas = Array.isArray(activeDom?.areas) ? activeDom.areas : [];
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -35,6 +40,7 @@ export function QuickCapture() {
       {
         title: finalTitle,
         domainId: domainId || domains[0]?.id,
+        area: area.trim(),
         maturity: 'whisper',
         tags: tagList,
         content: `# ${finalTitle}\n\n${body.trim()}\n`,
@@ -90,18 +96,32 @@ export function QuickCapture() {
             style={{ fontSize: 13.5, lineHeight: 1.55 }}
           />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <select value={domainId} onChange={(e) => setDomainId(e.target.value)}>
+            <select
+              aria-label="Room"
+              value={domainId}
+              onChange={(e) => { setDomainId(e.target.value); setArea(''); }}
+            >
               {domains.map((d) => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
             </select>
-            <input
-              type="text"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              placeholder="tags (comma separated)"
-            />
+            <select
+              aria-label="Area"
+              value={area}
+              onChange={(e) => setArea(e.target.value)}
+            >
+              <option value="">Area: General</option>
+              {domAreas.map((a) => (
+                <option key={a} value={a}>{a}</option>
+              ))}
+            </select>
           </div>
+          <input
+            type="text"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="Tags (comma separated — add existing or brand new tags)"
+          />
         </div>
 
         <div className="rk-modal-footer">

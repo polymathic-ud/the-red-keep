@@ -34,8 +34,12 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
   const {
     activeView,
     domainFilter,
+    setDomainFilter,
+    areaFilter,
+    setAreaFilter,
     domains,
     tagFilter,
+    setTagFilter,
     setPaletteOpen,
     setCaptureOpen,
     setSettingsOpen,
@@ -51,29 +55,52 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
         <button
           type="button"
           className={`rk-btn-icon ${sidebarCollapsed ? 'active' : ''}`}
-          title="Toggle navigation rail"
+          title="Toggle sidebar"
           onClick={onToggleSidebar}
         >
           <PanelLeft size={16} />
         </button>
         <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <h1 className="rk-chamber-title" style={{ margin: 0 }}>
               {meta.title}
             </h1>
             {activeDomain && (
-              <span
+              <button
+                type="button"
                 className="rk-chip"
+                title="Clear Room filter"
                 style={{ borderColor: `${activeDomain.color}55`, color: activeDomain.color }}
+                onClick={() => setDomainFilter(null)}
               >
                 <span className="rk-domain-dot" style={{ background: activeDomain.color, width: 6, height: 6 }} />
                 {activeDomain.name}
-              </span>
+                <span style={{ opacity: 0.65, marginLeft: 2 }}>×</span>
+              </button>
+            )}
+            {areaFilter && (
+              <button
+                type="button"
+                className="rk-chip"
+                title="Clear Area filter"
+                style={{ color: 'var(--text-primary)', borderColor: 'var(--border-strong)' }}
+                onClick={() => setAreaFilter(null)}
+              >
+                / {areaFilter}
+                <span style={{ opacity: 0.65, marginLeft: 2 }}>×</span>
+              </button>
             )}
             {tagFilter && (
-              <span className="rk-chip rk-chip-mono" style={{ color: 'var(--bronze-light)' }}>
+              <button
+                type="button"
+                className="rk-chip rk-chip-mono"
+                title="Clear tag filter"
+                style={{ color: 'var(--bronze-light)' }}
+                onClick={() => setTagFilter(null)}
+              >
                 #{tagFilter}
-              </span>
+                <span style={{ opacity: 0.65, marginLeft: 2 }}>×</span>
+              </button>
             )}
           </div>
           <div className="rk-chamber-sub">{meta.subtitle}</div>

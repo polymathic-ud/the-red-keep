@@ -64,6 +64,7 @@ export function CodexEditor() {
     goBackNote,
     goForwardNote,
     domainFilter,
+    areaFilter,
     tagFilter,
     setTagFilter,
     zenMode,
@@ -73,6 +74,7 @@ export function CodexEditor() {
     updateNote,
     deleteNote,
     duplicateNote,
+    addAreaToDomain,
     openOrForgeByTitle,
     upsertEdge,
     removeEdge,
@@ -87,6 +89,7 @@ export function CodexEditor() {
 
   const [listQuery, setListQuery] = useState('');
   const [sortBy, setSortBy] = useState('updated'); // updated | title | maturity | centrality
+  const [groupByArea, setGroupByArea] = useState(true);
   const [viewMode, setViewMode] = useState('split'); // write | split | read
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState('links'); // links | echoes | files | history
@@ -118,6 +121,7 @@ export function CodexEditor() {
     const q = listQuery.trim().toLowerCase();
     const list = notes.filter((n) => {
       if (domainFilter && n.domainId !== domainFilter) return false;
+      if (areaFilter && (n.area || '') !== areaFilter) return false;
       if (tagFilter) {
         const has = (n.tags || []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()) ||
           (n.content || '').toLowerCase().includes(`#${tagFilter.toLowerCase()}`);
@@ -127,6 +131,7 @@ export function CodexEditor() {
         return (
           n.title.toLowerCase().includes(q) ||
           (n.content || '').toLowerCase().includes(q) ||
+          (n.area || '').toLowerCase().includes(q) ||
           (n.tags || []).some((t) => t.toLowerCase().includes(q))
         );
       }
@@ -141,7 +146,7 @@ export function CodexEditor() {
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
     return list;
-  }, [notes, domainFilter, tagFilter, listQuery, sortBy, vaultIndex]);
+  }, [notes, domainFilter, areaFilter, tagFilter, listQuery, sortBy, vaultIndex]);
 
   const activeNote = useMemo(() => notes.find((n) => n.id === activeNoteId) || filteredNotes[0] || null, [notes, activeNoteId, filteredNotes]);
 
@@ -454,34 +459,47 @@ export function CodexEditor() {
               style={{ width: '100%', paddingLeft: 28, fontSize: 12.5 }}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, position: 'relative' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap', position: 'relative' }}>
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              style={{ fontSize: 11, padding: '4px 5px', flex: 1, minWidth: 0 }}
+              style={{ fontSize: 11, padding: '4px 5px', flex: '1 1 78px', minWidth: 78 }}
             >
               <option value="updated">Recent</option>
               <option value="centrality">Crown Hubs</option>
               <option value="maturity">Maturity</option>
               <option value="title">A → Z</option>
             </select>
-            <button
-              type="button"
-              className="rk-btn"
-              style={{ padding: '4px 7px', fontSize: 11, flexShrink: 0 }}
-              title="New Scroll from template"
-              onClick={() => setTemplateMenuOpen((v) => !v)}
-            >
-              Tpl
-            </button>
-            <button
-              type="button"
-              className="rk-btn"
-              style={{ padding: '4px 7px', fontSize: 11, flexShrink: 0 }}
-              onClick={() => createNote({ title: 'Untitled Scroll', maturity: 'whisper' })}
-            >
-              <Plus size={12} /> New
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              {domainFilter && !areaFilter && (
+                <button
+                  type="button"
+                  className={`rk-btn ${groupByArea ? 'rk-btn-bronze' : ''}`}
+                  style={{ padding: '4px 6px', fontSize: 10.5, flexShrink: 0 }}
+                  title="Group Scrolls by Area inside this Room"
+                  onClick={() => setGroupByArea((v) => !v)}
+                >
+                  Grp
+                </button>
+              )}
+              <button
+                type="button"
+                className="rk-btn"
+                style={{ padding: '4px 6px', fontSize: 10.5, flexShrink: 0 }}
+                title="New Scroll from template"
+                onClick={() => setTemplateMenuOpen((v) => !v)}
+              >
+                Tpl
+              </button>
+              <button
+                type="button"
+                className="rk-btn"
+                style={{ padding: '4px 6px', fontSize: 10.5, flexShrink: 0 }}
+                onClick={() => createNote({ title: 'Untitled Scroll', maturity: 'whisper' })}
+              >
+                <Plus size={11.5} /> New
+              </button>
+            </div>
 
             {templateMenuOpen && (
               <div
@@ -513,8 +531,8 @@ export function CodexEditor() {
             <div className="rk-empty" style={{ padding: 20 }}>
               <div style={{ fontSize: 12 }}>No matching scrolls.</div>
             </div>
-          ) : (
-            filteredNotes.map((n) => {
+          ) : (() => {
+            const renderRow = (n) => {
               const dom = domainMap.get(n.domainId);
               const mat = MATURITY_MAP[n.maturity];
               const deg = vaultIndex.undirMap.get(n.id)?.size || 0;
@@ -535,14 +553,46 @@ export function CodexEditor() {
                   </div>
                   <div className="rk-note-row-meta">
                     <span style={{ color: mat?.color }}>{mat?.label}</span>
+                    {n.area && !(domainFilter && groupByArea && !areaFilter) && (
+                      <>
+                        <span>·</span>
+                        <span style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 80 }}>
+                          {n.area}
+                        </span>
+                      </>
+                    )}
                     <span>·</span>
                     <span>{deg} links</span>
                     <span style={{ marginLeft: 'auto' }}>{formatRelativeTime(n.updatedAt)}</span>
                   </div>
                 </button>
               );
-            })
-          )}
+            };
+
+            const shouldGroup = Boolean(domainFilter && !areaFilter && groupByArea && filteredNotes.some((n) => n.area));
+            if (!shouldGroup) return filteredNotes.map(renderRow);
+
+            const buckets = new Map();
+            for (const n of filteredNotes) {
+              const key = n.area || 'General';
+              if (!buckets.has(key)) buckets.set(key, []);
+              buckets.get(key).push(n);
+            }
+            const keys = Array.from(buckets.keys()).sort((a, b) => {
+              if (a === 'General') return 1;
+              if (b === 'General') return -1;
+              return a.localeCompare(b);
+            });
+            return keys.map((key) => (
+              <div key={key} className="rk-rail-group">
+                <div className="rk-rail-group-head">
+                  <span>{key}</span>
+                  <span>{buckets.get(key).length}</span>
+                </div>
+                {buckets.get(key).map(renderRow)}
+              </div>
+            ));
+          })()}
         </div>
       </aside>
       )}
@@ -645,12 +695,12 @@ export function CodexEditor() {
 
               <div className="rk-editor-meta-strip">
                 <select
-                  aria-label="Scroll chamber"
+                  aria-label="Scroll room"
                   value={activeNote.domainId}
                   onChange={async (e) => {
                     const nextDomId = e.target.value;
                     await updateNote(activeNote.id, { domainId: nextDomId }, { skipRevision: true });
-                    const targetName = domainMap.get(nextDomId)?.name || 'new chamber';
+                    const targetName = domainMap.get(nextDomId)?.name || 'new room';
                     showToast(`Moved «${activeNote.title}» → ${targetName}`);
                   }}
                   style={{ fontSize: 11.5, padding: '3px 7px' }}
@@ -661,6 +711,33 @@ export function CodexEditor() {
                 </select>
 
                 <select
+                  aria-label="Scroll area"
+                  value={activeNote.area || ''}
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    if (val === '__new__') {
+                      const name = (window.prompt(`New area inside ${domainMap.get(activeNote.domainId)?.name || 'this Room'}:`) || '').trim();
+                      if (!name) return;
+                      await addAreaToDomain(activeNote.domainId, name);
+                      await updateNote(activeNote.id, { area: name }, { skipRevision: true });
+                      return;
+                    }
+                    await updateNote(activeNote.id, { area: val }, { skipRevision: true });
+                  }}
+                  style={{ fontSize: 11.5, padding: '3px 7px', color: activeNote.area ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                >
+                  <option value="">Area: General</option>
+                  {(domainMap.get(activeNote.domainId)?.areas || []).map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                  {activeNote.area && !(domainMap.get(activeNote.domainId)?.areas || []).includes(activeNote.area) && (
+                    <option value={activeNote.area}>{activeNote.area}</option>
+                  )}
+                  <option value="__new__">+ New Area…</option>
+                </select>
+
+                <select
+                  aria-label="Scroll maturity stage"
                   value={activeNote.maturity}
                   onChange={(e) => updateNote(activeNote.id, { maturity: e.target.value }, { skipRevision: true })}
                   style={{ fontSize: 11.5, padding: '3px 7px', color: MATURITY_MAP[activeNote.maturity]?.color }}
@@ -675,15 +752,15 @@ export function CodexEditor() {
                   value={activeNote.source || ''}
                   onChange={(e) => updateNote(activeNote.id, { source: e.target.value }, { skipRevision: true })}
                   placeholder="Source, book, or URL…"
-                  style={{ fontSize: 11.5, padding: '3px 8px', minWidth: 140, flex: 1, maxWidth: 260 }}
+                  style={{ fontSize: 11.5, padding: '3px 8px', minWidth: 120, flex: 1, maxWidth: 240 }}
                 />
 
                 <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-faint)' }}>
-                  {wordCount} words · {readingMinutes(activeNote.content)}m read
+                  {wordCount} words · {readingMinutes(activeNote.content)}m
                 </span>
               </div>
 
-              {/* Tags row: click to filter, double-click or pencil to edit inline, + tag autocomplete */}
+              {/* Tags row: click to filter, double-click or pencil to edit inline, + Add tag (existing OR brand new) */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', position: 'relative' }}>
                 {(activeNote.tags || []).map((tag) =>
                   editingChipTag === tag ? (
@@ -753,30 +830,51 @@ export function CodexEditor() {
                       onFocus={() => setTagAcOpen(true)}
                       onBlur={() => setTimeout(() => setTagAcOpen(false), 150)}
                       onChange={(e) => { setTagDraft(e.target.value); setTagAcOpen(true); }}
-                      placeholder="+ tag"
-                      style={{ width: 84, fontSize: 11, padding: '2px 6px', borderStyle: 'dashed' }}
+                      placeholder="+ Add / new tag"
+                      style={{ width: 114, fontSize: 11, padding: '2px 7px', borderStyle: 'dashed' }}
                     />
                   </form>
-                  {tagAcOpen && tagSuggestions.length > 0 && (
-                    <div
-                      className="rk-autocomplete"
-                      style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, width: 170, zIndex: 45 }}
-                    >
-                      {tagSuggestions.map((ts) => (
-                        <button
-                          key={ts.tag}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            addTagValue(ts.tag);
-                          }}
-                        >
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--bronze-light)' }}>#{ts.tag}</span>
-                          <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-faint)' }}>{ts.count}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {tagAcOpen && (() => {
+                    const cleanDraft = sanitizeTag(tagDraft);
+                    const exactExists = cleanDraft && allTags.some((t) => t.tag.toLowerCase() === cleanDraft.toLowerCase());
+                    const showCreate = cleanDraft && !exactExists;
+                    if (!showCreate && tagSuggestions.length === 0) return null;
+                    return (
+                      <div
+                        className="rk-autocomplete"
+                        style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, width: 196, zIndex: 45 }}
+                      >
+                        {showCreate && (
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              addTagValue(cleanDraft);
+                            }}
+                            style={{ borderBottom: tagSuggestions.length ? '1px solid var(--border-hairline)' : 'none' }}
+                          >
+                            <Plus size={11} style={{ color: 'var(--sage)' }} />
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--sage)' }}>
+                              Create #{cleanDraft}
+                            </span>
+                          </button>
+                        )}
+                        {tagSuggestions.map((ts) => (
+                          <button
+                            key={ts.tag}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              addTagValue(ts.tag);
+                            }}
+                          >
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--bronze-light)' }}>#{ts.tag}</span>
+                            <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--text-faint)' }}>{ts.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

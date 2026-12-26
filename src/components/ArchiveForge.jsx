@@ -191,7 +191,8 @@ export function ArchiveForge() {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontSize: 10.5, letterSpacing: '0.09em', textTransform: 'uppercase', borderBottom: '1px solid var(--border-subtle)' }}>
                     <th style={{ padding: '8px 6px' }}>Scroll</th>
-                    <th style={{ padding: '8px 6px' }}>Chamber</th>
+                    <th style={{ padding: '8px 6px' }}>Room</th>
+                    <th style={{ padding: '8px 6px' }}>Area</th>
                     <th style={{ padding: '8px 6px' }}>Stage</th>
                     <th style={{ padding: '8px 6px' }}>Tags</th>
                     <th style={{ padding: '8px 6px' }}>Links</th>
@@ -202,6 +203,7 @@ export function ArchiveForge() {
                 <tbody>
                   {ledgerRows.map((n) => {
                     const dom = domainMap.get(n.domainId);
+                    const domAreas = Array.isArray(dom?.areas) ? dom.areas : [];
                     const deg = vaultIndex.undirMap.get(n.id)?.size || 0;
                     return (
                       <tr key={n.id} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
@@ -212,16 +214,28 @@ export function ArchiveForge() {
                         </td>
                         <td style={{ padding: '8px 6px' }}>
                           <select
-                            aria-label={`Chamber for ${n.title}`}
+                            aria-label={`Room for ${n.title}`}
                             value={n.domainId}
                             onChange={async (e) => {
                               const nextDomId = e.target.value;
                               await updateNote(n.id, { domainId: nextDomId }, { skipRevision: true });
-                              showToast(`Moved «${n.title}» → ${domainMap.get(nextDomId)?.name || 'chamber'}`);
+                              showToast(`Moved «${n.title}» → ${domainMap.get(nextDomId)?.name || 'room'}`);
                             }}
                             style={{ fontSize: 11, padding: '2px 5px', color: dom?.color }}
                           >
                             {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                          </select>
+                        </td>
+                        <td style={{ padding: '8px 6px' }}>
+                          <select
+                            aria-label={`Area for ${n.title}`}
+                            value={n.area || ''}
+                            onChange={(e) => updateNote(n.id, { area: e.target.value }, { skipRevision: true })}
+                            style={{ fontSize: 11, padding: '2px 5px', color: n.area ? 'var(--text-primary)' : 'var(--text-muted)' }}
+                          >
+                            <option value="">General</option>
+                            {domAreas.map((a) => <option key={a} value={a}>{a}</option>)}
+                            {n.area && !domAreas.includes(n.area) && <option value={n.area}>{n.area}</option>}
                           </select>
                         </td>
                         <td style={{ padding: '8px 6px' }}>

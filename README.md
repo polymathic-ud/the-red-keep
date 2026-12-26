@@ -131,11 +131,21 @@ Eliminates manual linking when your vault grows:
 - **On-Demand Triggers:** Click **Auto-Weave** in the Throne Hall, **Auto-Weave Links** in the Sidebar, **Auto-Weave This Scroll** in The Codex **Links** tab, or run it via **`⌘ + K`**.
 - **Full Control (`Settings → Vault I/O`):** Toggle auto-weaving on import, tune the **Similarity Threshold** (`5–45%`) and **Max Auto-Links / Scroll** (`1–8`), run **Weave Entire Vault Now**, or **Clear Auto-Links** without touching any manual relationships.
 
-### Rituals & Sidebar Navigation
-- **Daily Chronicle:** Opens or creates today's dated journal Scroll (`Chronicle YYYY-MM-DD`).
-- **Auto-Weave Links:** Analyzes all Scrolls and creates missing typed semantic connections.
-- **Serendipity Walk:** Jumps to a random Scroll to spark unexpected collisions.
-- **Sigils (`#tags`):** Filter by any tag, expand beyond the top 14 with **`+N more` / `Show less`**, or click the pencil icon to open the **Global Tag Manager**.
+### Auto-Tag New Uploads (Existing Tags Only)
+- Runs **strictly when new files are uploaded** (never on manual note creation or Quick Capture).
+- Matches the uploaded file's title and text against **existing vault tags only** using direct lexical matching and TF-IDF tag profiles (`src/engine/autoTagger.js`). Never invents brand-new tags.
+- Configure the toggle and **Max Auto-Tags per Upload** (`1–10`) under **Settings → Uploads & Backups**.
+- You can always add brand-new tags manually via **`+ Add / new tag`** inside any Scroll (showing a **`+ Create #tag`** option), inline `#tags`, or **Quick Capture**.
+
+### Rooms & Areas (Subgrouping)
+- Organize your vault into **Rooms** (top-level wings) and divide each Room into **Areas** (subgroups).
+- Expand any Room in the Sidebar to browse its Areas, see live counts, or click **`+ Add area`**.
+- Assign or create Areas directly in **The Codex** header, bulk-edit them in **Archive → Ledger Table**, pick a target Area on file upload, or rename/delete them in **Settings → Rooms**.
+- Toggle **`Grp`** in The Codex left rail when viewing a Room to group Scrolls cleanly under Area headings.
+
+### Rituals & Quick Actions
+- Compact **`Weave`**, **`Today`**, and **`Random`** buttons sit cleanly in the Sidebar footer so your **Workspace**, **Rooms**, and **Tags** stay uncluttered.
+- **Tags (`#tags`):** Click any tag to filter, expand beyond the top 10 with **`+N more` / `Show less`**, or click the pencil icon to open **Settings → Tags**.
 
 ---
 

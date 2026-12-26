@@ -11,6 +11,11 @@ import {
   replaceEntireVault,
 } from '../db/vaultDB';
 import {
+  loadAutoTagConfig,
+  matchExistingTagsForUpload,
+  saveAutoTagConfig,
+} from '../engine/autoTagger';
+import {
   computeAutoEdgesForNote,
   computeAutoEdgesForVault,
   loadAutoWeaveConfig,
@@ -33,12 +38,14 @@ export function VaultProvider({ children }) {
   const [trash, setTrash] = useState([]);
   const [oracleThreads, setOracleThreads] = useState([]);
   const [autoWeaveCfg, setAutoWeaveCfg] = useState(() => loadAutoWeaveConfig());
+  const [autoTagCfg, setAutoTagCfg] = useState(() => loadAutoTagConfig());
 
   // Navigation & UI state
   const [activeView, setActiveView] = useState('throne'); // throne | codex | oracle | council | wartable | archive
   const [activeNoteId, setActiveNoteIdState] = useState(null);
   const [navHistory, setNavHistory] = useState({ stack: [], idx: -1 });
-  const [domainFilter, setDomainFilter] = useState(null); // null = all chambers
+  const [domainFilter, setDomainFilterRaw] = useState(null); // null = all rooms
+  const [areaFilter, setAreaFilter] = useState(null); // null = all areas within active room
   const [tagFilter, setTagFilter] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -50,6 +57,11 @@ export function VaultProvider({ children }) {
   const [activeCouncilId, setActiveCouncilId] = useState(null);
   const [activeMapId, setActiveMapId] = useState(null);
   const [activeOracleId, setActiveOracleId] = useState(null);
+
+  const setDomainFilter = useCallback((nextDomId) => {
+    setDomainFilterRaw(nextDomId);
+    setAreaFilter(null);
+  }, []);
 
   const openSettings = useCallback((tab = 'vault') => {
     setSettingsTab(tab);
@@ -94,6 +106,7 @@ export function VaultProvider({ children }) {
   const revisionTimer = useRef(null);
   const notesRef = useRef([]);
   const edgesRef = useRef([]);
+  const domainsRef = useRef(DEFAULT_DOMAINS);
 
   useEffect(() => {
     notesRef.current = notes;
@@ -102,6 +115,10 @@ export function VaultProvider({ children }) {
   useEffect(() => {
     edgesRef.current = edges;
   }, [edges]);
+
+  useEffect(() => {
+    domainsRef.current = domains;
+  }, [domains]);
 
   const showToast = useCallback((message, tone = 'default') => {
     setToast({ message, tone, id: Date.now() });
@@ -242,15 +259,37 @@ export function VaultProvider({ children }) {
       .sort((a, b) => b.count - a.count);
   }, [notes]);
 
+  // Helper: ensure an area string is registered inside a Room's areas[] list
+  const ensureAreaInDomain = useCallback(async (domainId, areaName) => {
+    const clean = String(areaName || '').trim();
+    if (!clean || !domainId) return;
+    const dom = domainsRef.current.find((d) => d.id === domainId);
+    if (!dom) return;
+    const existingAreas = Array.isArray(dom.areas) ? dom.areas : [];
+    if (existingAreas.some((a) => a.toLowerCase() === clean.toLowerCase())) return;
+    const updatedDom = { ...dom, areas: [...existingAreas, clean] };
+    domainsRef.current = domainsRef.current.map((d) => (d.id === domainId ? updatedDom : d));
+    setDomains(domainsRef.current);
+    await putRecord('domains', updatedDom);
+  }, []);
+
   // Note CRUD
   const createNote = useCallback(
     async (partial = {}, openInCodex = true) => {
       const now = Date.now();
       const title = partial.title?.trim() || 'Untitled Scroll';
+      const targetDomainId = resolveDomainId(partial.domainId || domainFilter, domains);
+      const targetArea =
+        partial.area !== undefined
+          ? String(partial.area || '').trim()
+          : areaFilter && (!partial.domainId || partial.domainId === domainFilter)
+            ? areaFilter
+            : '';
       const note = {
         id: partial.id || createId('n'),
         title,
-        domainId: resolveDomainId(partial.domainId || domainFilter, domains),
+        domainId: targetDomainId,
+        area: targetArea,
         maturity: partial.maturity || 'whisper',
         tags: partial.tags || [],
         aliases: partial.aliases || [],
@@ -263,22 +302,43 @@ export function VaultProvider({ children }) {
       notesRef.current = [note, ...notesRef.current];
       setNotes((prev) => [note, ...prev]);
       await putRecord('notes', note);
+      if (targetArea) await ensureAreaInDomain(targetDomainId, targetArea);
       if (openInCodex) {
         setActiveNoteId(note.id);
         setActiveView('codex');
       }
       return note;
     },
-    [domainFilter, domains, resolveDomainId, setActiveNoteId]
+    [domainFilter, areaFilter, domains, resolveDomainId, ensureAreaInDomain, setActiveNoteId]
   );
 
   const updateNote = useCallback(async (id, patch, options = {}) => {
     const current = notesRef.current.find((n) => n.id === id);
     if (!current) return null;
-    const updated = { ...current, ...patch, updatedAt: Date.now() };
+
+    const nextPatch = { ...patch };
+    const nextDomainId = nextPatch.domainId ?? current.domainId;
+
+    // If moving to a different Room without specifying an area, keep area only if destination Room has it
+    if (nextPatch.domainId && nextPatch.domainId !== current.domainId && nextPatch.area === undefined) {
+      const destDom = domainsRef.current.find((d) => d.id === nextPatch.domainId);
+      const destAreas = Array.isArray(destDom?.areas) ? destDom.areas : [];
+      if (current.area && !destAreas.some((a) => a.toLowerCase() === current.area.toLowerCase())) {
+        nextPatch.area = '';
+      }
+    }
+
+    if (nextPatch.area !== undefined) {
+      nextPatch.area = String(nextPatch.area || '').trim();
+    }
+
+    const updated = { ...current, ...nextPatch, updatedAt: Date.now() };
     notesRef.current = notesRef.current.map((n) => (n.id === id ? updated : n));
     setNotes((prev) => prev.map((n) => (n.id === id ? updated : n)));
     await putRecord('notes', updated);
+    if (nextPatch.area) {
+      await ensureAreaInDomain(nextDomainId, nextPatch.area);
+    }
     if (!options.skipRevision && patch.content !== undefined) {
       if (revisionTimer.current) clearTimeout(revisionTimer.current);
       const snap = { ...updated };
@@ -293,7 +353,7 @@ export function VaultProvider({ children }) {
       }, 2800);
     }
     return updated;
-  }, []);
+  }, [ensureAreaInDomain]);
 
   const deleteNote = useCallback(
     async (id) => {
@@ -569,23 +629,59 @@ export function VaultProvider({ children }) {
     return autoEdges.length;
   }, [showToast]);
 
-  const importDocumentsBatch = useCallback(async (fileList, targetDomainId, onProgress) => {
-    const result = await ingestFiles(fileList, domains, targetDomainId || domainFilter || domains[0]?.id, onProgress);
+  const updateAutoTagConfig = useCallback((patch) => {
+    setAutoTagCfg((prev) => saveAutoTagConfig({ ...prev, ...patch }));
+  }, []);
+
+  const importDocumentsBatch = useCallback(async (fileList, targetDomainId, onProgress, targetArea = '') => {
+    const resolvedDomId = targetDomainId || domainFilter || domains[0]?.id;
+    const cleanArea = String(targetArea || '').trim();
+    const result = await ingestFiles(fileList, domains, resolvedDomId, onProgress);
     let autoCount = 0;
+    let autoTagCount = 0;
+
     if (result.notes.length) {
-      const nextNotes = [...result.notes, ...notesRef.current];
+      // Snapshot existing notes BEFORE adding uploads so auto-tagging ONLY considers existing tags
+      const existingSnapshot = notesRef.current;
+
+      const preparedNotes = result.notes.map((imported) => {
+        let tags = Array.isArray(imported.tags) ? [...imported.tags] : [];
+        if (autoTagCfg.enabled && existingSnapshot.length > 0) {
+          onProgress?.(`Auto-tagging «${imported.title}» from existing tags…`);
+          const matched = matchExistingTagsForUpload(imported, existingSnapshot, autoTagCfg);
+          if (matched.length) {
+            const seen = new Set(tags.map((t) => t.toLowerCase()));
+            for (const m of matched) {
+              if (!seen.has(m.toLowerCase())) {
+                tags.push(m);
+                seen.add(m.toLowerCase());
+                autoTagCount += 1;
+              }
+            }
+          }
+        }
+        return {
+          ...imported,
+          area: cleanArea || imported.area || '',
+          tags,
+        };
+      });
+
+      result.notes = preparedNotes;
+      const nextNotes = [...preparedNotes, ...notesRef.current];
       notesRef.current = nextNotes;
       setNotes(nextNotes);
-      for (const n of result.notes) await putRecord('notes', n);
-      setActiveNoteId(result.notes[0].id);
+      for (const n of preparedNotes) await putRecord('notes', n);
+      if (cleanArea) await ensureAreaInDomain(resolvedDomId, cleanArea);
+      setActiveNoteId(preparedNotes[0].id);
 
-      // Automatically analyze & create typed semantic relationships for newly imported files!
+      // Automatically analyze & create typed semantic relationships for newly imported files
       if (autoWeaveCfg.enabled && nextNotes.length >= 2) {
         onProgress?.('Auto-weaving semantic relationships…');
         const workingEdges = [...edgesRef.current];
         const freshIndex = buildVaultIndex(nextNotes, workingEdges);
         const created = [];
-        for (const importedNote of result.notes) {
+        for (const importedNote of preparedNotes) {
           const found = computeAutoEdgesForNote(importedNote, nextNotes, freshIndex, workingEdges, autoWeaveCfg);
           for (const e of found) {
             created.push(e);
@@ -605,13 +701,17 @@ export function VaultProvider({ children }) {
       const metas = result.attachments.map(({ data: _data, ...meta }) => meta);
       setAttachmentMeta((prev) => [...metas, ...prev]);
     }
+    const extras = [
+      autoTagCount ? `auto-tagged ${autoTagCount}` : '',
+      autoCount ? `auto-wove ${autoCount} link${autoCount === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' · ');
     if (result.errors.length) {
-      showToast(`Imported ${result.notes.length} (${result.errors.length} failed)${autoCount ? ` · auto-linked ${autoCount}` : ''}`, 'warn');
+      showToast(`Imported ${result.notes.length} (${result.errors.length} failed)${extras ? ` · ${extras}` : ''}`, 'warn');
     } else if (result.notes.length) {
-      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'}${autoCount ? ` · auto-wove ${autoCount} links` : ''}`);
+      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'}${extras ? ` · ${extras}` : ''}`);
     }
     return result;
-  }, [domains, domainFilter, autoWeaveCfg, setActiveNoteId, showToast]);
+  }, [domains, domainFilter, autoWeaveCfg, autoTagCfg, ensureAreaInDomain, setActiveNoteId, showToast]);
 
   const attachmentCountsByNote = useMemo(() => {
     const counts = new Map();
@@ -650,36 +750,109 @@ export function VaultProvider({ children }) {
     await deleteRecord('edges', edgeId);
   }, []);
 
-  // Domains CRUD
+  // Domains (Rooms) CRUD
   const saveDomain = useCallback(async (domain) => {
-    const record = { ...domain, id: domain.id || createId('dom') };
-    setDomains((prev) => {
-      const idx = prev.findIndex((d) => d.id === record.id);
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = record;
-        return next;
-      }
-      return [...prev, record];
-    });
+    const record = {
+      ...domain,
+      id: domain.id || createId('dom'),
+      areas: Array.isArray(domain.areas) ? domain.areas : [],
+    };
+    const nextList = domainsRef.current.some((d) => d.id === record.id)
+      ? domainsRef.current.map((d) => (d.id === record.id ? record : d))
+      : [...domainsRef.current, record];
+    domainsRef.current = nextList;
+    setDomains(nextList);
     await putRecord('domains', record);
     return record;
   }, []);
 
+  const addAreaToDomain = useCallback(async (domainId, rawName) => {
+    const clean = String(rawName || '').trim();
+    if (!clean) return false;
+    const dom = domainsRef.current.find((d) => d.id === domainId);
+    if (!dom) return false;
+    const existing = Array.isArray(dom.areas) ? dom.areas : [];
+    if (existing.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+      showToast(`Area «${clean}» already exists in ${dom.name}`, 'warn');
+      return false;
+    }
+    const updatedDom = { ...dom, areas: [...existing, clean] };
+    domainsRef.current = domainsRef.current.map((d) => (d.id === domainId ? updatedDom : d));
+    setDomains(domainsRef.current);
+    await putRecord('domains', updatedDom);
+    showToast(`Added area «${clean}» to ${dom.name}`);
+    return true;
+  }, [showToast]);
+
+  const renameAreaInDomain = useCallback(async (domainId, oldName, rawNewName) => {
+    const cleanNew = String(rawNewName || '').trim();
+    if (!cleanNew || cleanNew === oldName) return false;
+    const dom = domainsRef.current.find((d) => d.id === domainId);
+    if (!dom) return false;
+    const existing = Array.isArray(dom.areas) ? dom.areas : [];
+    const nextAreas = Array.from(new Set(existing.map((a) => (a === oldName ? cleanNew : a))));
+    const updatedDom = { ...dom, areas: nextAreas };
+    domainsRef.current = domainsRef.current.map((d) => (d.id === domainId ? updatedDom : d));
+    setDomains(domainsRef.current);
+    await putRecord('domains', updatedDom);
+
+    const moved = [];
+    const nextNotes = notesRef.current.map((n) => {
+      if (n.domainId !== domainId || n.area !== oldName) return n;
+      const u = { ...n, area: cleanNew, updatedAt: Date.now() };
+      moved.push(u);
+      return u;
+    });
+    if (moved.length) {
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      for (const u of moved) await putRecord('notes', u);
+    }
+    if (areaFilter === oldName && domainFilter === domainId) setAreaFilter(cleanNew);
+    showToast(`Renamed area «${oldName}» → «${cleanNew}»`);
+    return true;
+  }, [areaFilter, domainFilter, showToast]);
+
+  const deleteAreaFromDomain = useCallback(async (domainId, areaName) => {
+    const dom = domainsRef.current.find((d) => d.id === domainId);
+    if (!dom) return;
+    const existing = Array.isArray(dom.areas) ? dom.areas : [];
+    const updatedDom = { ...dom, areas: existing.filter((a) => a !== areaName) };
+    domainsRef.current = domainsRef.current.map((d) => (d.id === domainId ? updatedDom : d));
+    setDomains(domainsRef.current);
+    await putRecord('domains', updatedDom);
+
+    const cleared = [];
+    const nextNotes = notesRef.current.map((n) => {
+      if (n.domainId !== domainId || n.area !== areaName) return n;
+      const u = { ...n, area: '', updatedAt: Date.now() };
+      cleared.push(u);
+      return u;
+    });
+    if (cleared.length) {
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      for (const u of cleared) await putRecord('notes', u);
+    }
+    if (areaFilter === areaName && domainFilter === domainId) setAreaFilter(null);
+    showToast(`Removed area «${areaName}» (scrolls kept in ${dom.name})`);
+  }, [areaFilter, domainFilter, showToast]);
+
   const deleteDomain = useCallback(async (domainId) => {
     if (domains.length <= 1) {
-      showToast('At least one Chamber must stand.', 'warn');
+      showToast('At least one Room must stand.', 'warn');
       return;
     }
     const remaining = domains.filter((d) => d.id !== domainId);
     const fallback = remaining[0];
+    domainsRef.current = remaining;
     setDomains(remaining);
     await deleteRecord('domains', domainId);
 
     const moved = [];
     const nextNotes = notesRef.current.map((n) => {
       if (n.domainId !== domainId) return n;
-      const updated = { ...n, domainId: fallback.id, updatedAt: Date.now() };
+      const updated = { ...n, domainId: fallback.id, area: '', updatedAt: Date.now() };
       moved.push(updated);
       return updated;
     });
@@ -692,7 +865,7 @@ export function VaultProvider({ children }) {
       showToast(`Moved ${moved.length} scroll${moved.length === 1 ? '' : 's'} → ${fallback.name}`);
     }
     if (domainFilter === domainId) setDomainFilter(null);
-  }, [domains, domainFilter, showToast]);
+  }, [domains, domainFilter, setDomainFilter, showToast]);
 
   // War Table Maps CRUD
   const saveMap = useCallback(async (mapObj) => {
@@ -903,6 +1076,7 @@ export function VaultProvider({ children }) {
     attachmentCountsByNote,
     trash,
     autoWeaveCfg,
+    autoTagCfg,
     vaultIndex,
     allTags,
     activeView,
@@ -915,6 +1089,8 @@ export function VaultProvider({ children }) {
     goForwardNote,
     domainFilter,
     setDomainFilter,
+    areaFilter,
+    setAreaFilter,
     tagFilter,
     setTagFilter,
     searchQuery,
@@ -955,6 +1131,7 @@ export function VaultProvider({ children }) {
     attachFileToNote,
     removeAttachment,
     importDocumentsBatch,
+    updateAutoTagConfig,
     updateAutoWeaveConfig,
     autoWeaveNote,
     autoWeaveVault,
@@ -963,6 +1140,9 @@ export function VaultProvider({ children }) {
     removeEdge,
     saveDomain,
     deleteDomain,
+    addAreaToDomain,
+    renameAreaInDomain,
+    deleteAreaFromDomain,
     saveMap,
     createMap,
     deleteMap,

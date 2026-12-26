@@ -34,6 +34,7 @@ export function ThroneHall() {
     domains,
     vaultIndex,
     domainFilter,
+    areaFilter,
     tagFilter,
     openNote,
     openOrForgeByTitle,
@@ -70,6 +71,7 @@ export function ThroneHall() {
   const visibleNotes = useMemo(() => {
     return notes.filter((n) => {
       if (domainFilter && n.domainId !== domainFilter) return false;
+      if (areaFilter && (n.area || '') !== areaFilter) return false;
       if (tagFilter) {
         const hasTag = (n.tags || []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()) ||
           (n.content || '').toLowerCase().includes(`#${tagFilter.toLowerCase()}`);
@@ -77,7 +79,7 @@ export function ThroneHall() {
       }
       return true;
     });
-  }, [notes, domainFilter, tagFilter]);
+  }, [notes, domainFilter, areaFilter, tagFilter]);
 
   const visibleIdSet = useMemo(() => new Set(visibleNotes.map((n) => n.id)), [visibleNotes]);
 
@@ -881,6 +883,7 @@ export function ThroneHall() {
                 <span className="rk-domain-dot" style={{ background: domainMap.get(selectedNote.domainId)?.color || 'var(--bronze)' }} />
                 <span style={{ fontSize: 10.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
                   {domainMap.get(selectedNote.domainId)?.name}
+                  {selectedNote.area ? ` / ${selectedNote.area}` : ''}
                 </span>
               </div>
               <button type="button" className="rk-btn-icon" style={{ width: 24, height: 24 }} onClick={() => setSelectedId(null)}>

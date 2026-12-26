@@ -36,6 +36,8 @@ export function SettingsModal() {
     trash,
     autoWeaveCfg,
     updateAutoWeaveConfig,
+    autoTagCfg,
+    updateAutoTagConfig,
     autoWeaveVault,
     pruneAutoEdges,
     settingsOpen,
@@ -46,6 +48,9 @@ export function SettingsModal() {
     setTagFilter,
     saveDomain,
     deleteDomain,
+    addAreaToDomain,
+    renameAreaInDomain,
+    deleteAreaFromDomain,
     renameTagGlobally,
     deleteTagGlobally,
     restoreFromTrash,
@@ -63,11 +68,15 @@ export function SettingsModal() {
   const [newDomName, setNewDomName] = useState('');
   const [newDomSub, setNewDomSub] = useState('');
   const [newDomColor, setNewDomColor] = useState(PRESET_COLORS[0]);
+  const [areaDrafts, setAreaDrafts] = useState({});
+  const [editingArea, setEditingArea] = useState(null); // { domId, name }
+  const [editingAreaDraft, setEditingAreaDraft] = useState('');
   const [aiCfg, setAiCfg] = useState(() => loadAIConfig());
   const [importBusy, setImportBusy] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [importErrors, setImportErrors] = useState([]);
   const [importDomainId, setImportDomainId] = useState('');
+  const [importArea, setImportArea] = useState('');
   const [dragActive, setDragActive] = useState(false);
 
   // Tag Manager state
@@ -99,7 +108,7 @@ export function SettingsModal() {
     setImportStatus('Preparing files…');
     try {
       const targetDom = importDomainId || domains[0]?.id;
-      const result = await importDocumentsBatch(fileList, targetDom, (msg) => setImportStatus(msg));
+      const result = await importDocumentsBatch(fileList, targetDom, (msg) => setImportStatus(msg), importArea);
       if (result.errors.length) {
         setImportErrors(result.errors);
       }
@@ -186,13 +195,13 @@ export function SettingsModal() {
 
         <div className="rk-inspector-tabs" style={{ padding: '0 10px' }}>
           <button type="button" className={tab === 'vault' ? 'active' : ''} onClick={() => setTab('vault')}>
-            Vault I/O
+            Uploads &amp; Backups
           </button>
           <button type="button" className={tab === 'tags' ? 'active' : ''} onClick={() => setTab('tags')}>
-            Sigils ({allTags.length})
+            Tags ({allTags.length})
           </button>
           <button type="button" className={tab === 'domains' ? 'active' : ''} onClick={() => setTab('domains')}>
-            Chambers ({domains.length})
+            Rooms ({domains.length})
           </button>
           <button type="button" className={tab === 'trash' ? 'active' : ''} onClick={() => setTab('trash')}>
             Trash ({trash.length})
@@ -233,18 +242,29 @@ export function SettingsModal() {
                     Drop PDFs, Word Docs, Markdown, CSV, HTML, Images or Audio
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                    PDF &amp; DOCX text is extracted locally into searchable Scrolls, while the original file stays attached offline (max 40 MB/file).
+                    Files are parsed offline into searchable Scrolls. Auto-tagging (from existing tags only) &amp; Auto-Weave run automatically on upload.
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <select
                     value={importDomainId || domains[0]?.id || ''}
-                    onChange={(e) => setImportDomainId(e.target.value)}
+                    onChange={(e) => { setImportDomainId(e.target.value); setImportArea(''); }}
                     style={{ fontSize: 12, padding: '5px 8px' }}
-                    aria-label="Target chamber for imported files"
+                    aria-label="Target room for imported files"
                   >
                     {domains.map((d) => (
-                      <option key={d.id} value={d.id}>Into: {d.name}</option>
+                      <option key={d.id} value={d.id}>Room: {d.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={importArea}
+                    onChange={(e) => setImportArea(e.target.value)}
+                    style={{ fontSize: 12, padding: '5px 8px' }}
+                    aria-label="Target area for imported files"
+                  >
+                    <option value="">Area: General</option>
+                    {(domains.find((d) => d.id === (importDomainId || domains[0]?.id))?.areas || []).map((a) => (
+                      <option key={a} value={a}>{a}</option>
                     ))}
                   </select>
                   <input
@@ -305,6 +325,50 @@ export function SettingsModal() {
                   </button>
                   <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>
                     Restores notes, typed edges, chambers, War Table maps, and Small Council sessions from a previous backup.
+                  </div>
+                </div>
+              </div>
+
+              {/* Upload-Only Auto-Tagging Controls */}
+              <div className="rk-panel-card" style={{ padding: 14 }}>
+                <div className="rk-section-title">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Hash size={12} style={{ color: 'var(--sage)' }} />
+                    Auto-Tag New Uploads
+                  </span>
+                  <span className="rk-chip rk-chip-mono" style={{ fontSize: 10 }}>
+                    existing tags only
+                  </span>
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(autoTagCfg?.enabled)}
+                    onChange={(e) => updateAutoTagConfig({ enabled: e.target.checked })}
+                    style={{ width: 15, height: 15, accentColor: 'var(--sage)' }}
+                  />
+                  Automatically match &amp; apply existing tags <strong>only when new files are uploaded</strong>
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'center' }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Max Auto-Tags per Upload</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--bronze-light)' }}>
+                        {autoTagCfg?.maxTags ?? 5}
+                      </strong>
+                    </span>
+                    <input
+                      type="range"
+                      min="1"
+                      max="10"
+                      step="1"
+                      value={autoTagCfg?.maxTags ?? 5}
+                      onChange={(e) => updateAutoTagConfig({ maxTags: parseInt(e.target.value, 10) })}
+                      style={{ padding: 0, accentColor: 'var(--sage)' }}
+                    />
+                  </label>
+                  <div style={{ fontSize: 11, color: 'var(--text-faint)', maxWidth: 220, lineHeight: 1.4 }}>
+                    Never invents new tags. You can always create new tags manually in any Scroll or Quick Capture.
                   </div>
                 </div>
               </div>
@@ -607,29 +671,114 @@ export function SettingsModal() {
 
           {tab === 'domains' && (
             <>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {domains.map((d) => (
-                  <div key={d.id} className="rk-link-card" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                      <span className="rk-domain-dot" style={{ background: d.color, width: 10, height: 10 }} />
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>{d.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.subtitle}</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                Organize your vault into <strong>Rooms</strong>, and divide each Room into neat <strong>Areas</strong> (subgroups) to keep large topics tidy. Removing an Area keeps all Scrolls safely inside their Room.
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                {domains.map((d) => {
+                  const areas = Array.isArray(d.areas) ? d.areas : [];
+                  return (
+                    <div key={d.id} className="rk-panel-card" style={{ padding: 12, gap: 9 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                          <span className="rk-domain-dot" style={{ background: d.color, width: 10, height: 10 }} />
+                          <div>
+                            <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>{d.name}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.subtitle}</div>
+                          </div>
+                        </div>
+                        {domains.length > 1 && (
+                          <button type="button" className="rk-btn-icon" title={`Remove ${d.name}`} style={{ color: '#c46c64' }} onClick={() => deleteDomain(d.id)}>
+                            <Trash2 size={13.5} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Areas inside this Room */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingLeft: 19 }}>
+                        {areas.length === 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>No areas yet</span>
+                        )}
+                        {areas.map((a) => {
+                          const isEditing = editingArea?.domId === d.id && editingArea?.name === a;
+                          if (isEditing) {
+                            return (
+                              <form
+                                key={a}
+                                onSubmit={async (e) => {
+                                  e.preventDefault();
+                                  await renameAreaInDomain(d.id, a, editingAreaDraft);
+                                  setEditingArea(null);
+                                  setEditingAreaDraft('');
+                                }}
+                                style={{ display: 'inline-flex', alignItems: 'center' }}
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingAreaDraft}
+                                  onChange={(e) => setEditingAreaDraft(e.target.value)}
+                                  onBlur={() => { setEditingArea(null); setEditingAreaDraft(''); }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') { setEditingArea(null); setEditingAreaDraft(''); }
+                                  }}
+                                  style={{ width: 110, fontSize: 11, padding: '2px 6px', borderColor: 'var(--bronze)' }}
+                                />
+                              </form>
+                            );
+                          }
+                          return (
+                            <span key={a} className="rk-chip" style={{ fontSize: 11, gap: 4 }}>
+                              <span>{a}</span>
+                              <button
+                                type="button"
+                                title="Rename area"
+                                style={{ color: 'var(--text-faint)' }}
+                                onClick={() => { setEditingArea({ domId: d.id, name: a }); setEditingAreaDraft(a); }}
+                              >
+                                <Pencil size={9.5} />
+                              </button>
+                              <button
+                                type="button"
+                                title="Remove area"
+                                style={{ color: 'var(--text-faint)' }}
+                                onClick={() => deleteAreaFromDomain(d.id, a)}
+                              >
+                                <X size={10} />
+                              </button>
+                            </span>
+                          );
+                        })}
+
+                        <form
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            const draft = (areaDrafts[d.id] || '').trim();
+                            if (!draft) return;
+                            const ok = await addAreaToDomain(d.id, draft);
+                            if (ok) setAreaDrafts((prev) => ({ ...prev, [d.id]: '' }));
+                          }}
+                        >
+                          <input
+                            type="text"
+                            placeholder="+ Add area"
+                            value={areaDrafts[d.id] || ''}
+                            onChange={(e) => setAreaDrafts((prev) => ({ ...prev, [d.id]: e.target.value }))}
+                            style={{ width: 100, fontSize: 11, padding: '2px 6px', borderStyle: 'dashed' }}
+                          />
+                        </form>
                       </div>
                     </div>
-                    {domains.length > 1 && (
-                      <button type="button" className="rk-btn-icon" style={{ color: '#c46c64' }} onClick={() => deleteDomain(d.id)}>
-                        <Trash2 size={13.5} />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <form onSubmit={handleAddDomain} className="rk-panel-card" style={{ padding: 14 }}>
-                <div className="rk-section-title">Commission New Chamber Wing</div>
+                <div className="rk-section-title">Create New Room</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <input type="text" placeholder="Chamber name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
+                  <input type="text" placeholder="Room name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
                   <input type="text" placeholder="Subtitle / focus…" value={newDomSub} onChange={(e) => setNewDomSub(e.target.value)} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -650,7 +799,7 @@ export function SettingsModal() {
                     ))}
                   </div>
                   <button type="submit" className="rk-btn rk-btn-bronze">
-                    <Plus size={13} /> Add Chamber
+                    <Plus size={13} /> Add Room
                   </button>
                 </div>
               </form>
