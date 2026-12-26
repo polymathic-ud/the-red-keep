@@ -2,15 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EDGE_TYPE_MAP, MATURITY_MAP } from '../db/schema';
+import { buildRedKeepHall } from '../engine/redKeepScene';
 
 /**
  * Interactive 3D Red Keep Throne Room & Knowledge Constellation (Three.js).
- *  - Atmospheric Great Hall: stepped obsidian dais, stylized Iron Throne blade monolith,
- *    soaring stained-glass rose window light, nave pillars, warm flickering braziers,
- *    engraved bronze floor astrolabe rings, and drifting golden dust motes.
- *  - 3D Knowledge Nodes: evenly distributed around 360° by Chamber, elevated by maturity,
- *    scaled by PageRank centrality, ringed with orbital halos for Decrees/pinned Scrolls.
- *  - Curved 3D Relationship Arcs with bright golden Hidden Bridge spotlighting.
+ *  - Modeled Red Keep Great Hall (via redKeepScene.js): 188-sword Iron Throne on
+ *    a tiered dais with front staircase, royal crimson carpet runner, soaring
+ *    Gothic ribbed arches, giant stained-glass rose window, volumetric god-rays,
+ *    swaying crimson-gold banners, flickering tripod braziers & chandeliers.
+ *  - 3D Knowledge Nodes orbiting around the Iron Throne cleanly without clipping.
  */
 export function ThroneHall3D({
   visibleNotes,
@@ -62,22 +62,22 @@ export function ThroneHall3D({
     stateRef.current.autoDrift = autoDrift;
   }, [selectedId, showLabels, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, autoDrift]);
 
-  // Smooth camera preset transitions
+  // Smooth camera preset transitions framed inside the Great Hall
   useEffect(() => {
     if (!cameraPreset) return;
     if (cameraPreset.mode === 'nave') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 7.2, 21.5);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 2.2, -1.5);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 5.2, 23.6);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.8, -5.0);
     } else if (cameraPreset.mode === 'top') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 26, 4.5);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 0.5, 0);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 31.5, 4.5);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 1.0, -1.0);
     } else if (cameraPreset.mode === 'throne') {
-      stateRef.current.camTargetPos = new THREE.Vector3(8.5, 3.8, 12.2);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 2.8, -1.5);
+      stateRef.current.camTargetPos = new THREE.Vector3(7.4, 4.2, 10.6);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 3.6, -0.8);
     }
   }, [cameraPreset]);
 
-  // Compute deterministic 3D coordinates for every visible node
+  // Compute deterministic 3D coordinates for every visible node (safely orbiting the Iron Throne)
   const layout3D = useMemo(() => {
     const domGroups = new Map();
     for (const d of domains) domGroups.set(d.id, []);
@@ -96,7 +96,7 @@ export function ThroneHall3D({
       const members = domGroups.get(rawIdx >= 0 ? note.domainId : domains[0]?.id) || [note];
       const pos = Math.max(0, members.indexOf(note));
 
-      // Multi-ring staggered arc spread so crowded Chambers stay readable in 3D
+      // Multi-ring staggered arc spread so crowded Rooms stay readable in 3D
       const sector = (Math.PI * 2) / domCount;
       const maxArc = Math.min(sector * 0.78, Math.max(0.45, members.length * 0.24));
       const rows = members.length > 6 ? 3 : members.length > 3 ? 2 : 1;
@@ -106,16 +106,17 @@ export function ThroneHall3D({
       const offset = colCount <= 1 ? 0 : ((col / (colCount - 1)) - 0.5) * maxArc;
 
       const matRank = MATURITY_MAP[note.maturity]?.rank || 1;
-      const baseRadius = note.pinned ? 4.3 : Math.max(4.6, 10.2 - matRank * 1.15);
-      const radius = baseRadius + (row - (rows - 1) / 2) * 1.95;
+      // Inner clearance >= 5.5 so nodes orbit around the towering 188-sword Iron Throne
+      const baseRadius = note.pinned ? 5.6 : Math.max(6.2, 11.4 - matRank * 1.1);
+      const radius = baseRadius + (row - (rows - 1) / 2) * 1.8;
 
       const x = Math.cos(baseAngle + offset) * radius;
       const z = Math.sin(baseAngle + offset) * radius;
-      const y = 1.65 + matRank * 1.12 + (row * 0.62) + (note.pinned ? 0.55 : 0);
+      const y = 2.6 + matRank * 1.15 + (row * 0.6) + (note.pinned ? 0.55 : 0);
 
       const cent = vaultIndex.centrality.get(note.id) || 0.2;
       const deg = vaultIndex.undirMap.get(note.id)?.size || 0;
-      const size = 0.28 + Math.min(0.42, cent * 0.28 + deg * 0.025);
+      const size = 0.28 + Math.min(0.4, cent * 0.26 + deg * 0.022);
       const domain = domainMap.get(note.domainId) || domains[0];
 
       const vec = new THREE.Vector3(x, y, z);
@@ -143,23 +144,24 @@ export function ThroneHall3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.24;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x0c0908, 0.024);
+    scene.background = new THREE.Color(0x0c0806);
+    scene.fog = new THREE.FogExp2(0x110a08, 0.0175);
 
-    const camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 140);
-    camera.position.set(0, 7.2, 21.5);
+    const camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 150);
+    camera.position.set(0, 5.2, 23.6);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
-    controls.maxDistance = 42;
-    controls.minDistance = 4.2;
-    controls.maxPolarAngle = Math.PI / 2 - 0.04;
-    controls.target.set(0, 2.2, -1.5);
+    controls.maxDistance = 38;
+    controls.minDistance = 5.2;
+    controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    controls.target.set(0, 4.8, -5.0);
     controls.update();
 
     // Stop camera glide whenever the user drags
@@ -169,172 +171,31 @@ export function ThroneHall3D({
     };
     controls.addEventListener('start', cancelGlide);
 
-    // ===== Lighting (warm torchlit chiaroscuro + rose-window twilight) =====
-    scene.add(new THREE.AmbientLight(0x3a2e25, 1.35));
+    // ===== Dramatic Chiaroscuro Torch & Rose-Window Lighting =====
+    scene.add(new THREE.AmbientLight(0x4c3728, 1.45));
 
-    const roseKeyLight = new THREE.DirectionalLight(0xf2ba6b, 2.1);
-    roseKeyLight.position.set(0, 14, -18);
+    const roseKeyLight = new THREE.DirectionalLight(0xffcb7a, 2.8);
+    roseKeyLight.position.set(0, 14, -20);
     scene.add(roseKeyLight);
 
-    const fillLight = new THREE.HemisphereLight(0xc89b5a, 0x1a120f, 0.72);
+    const frontRim = new THREE.DirectionalLight(0xd99e5b, 0.9);
+    frontRim.position.set(6, 10, 22);
+    scene.add(frontRim);
+
+    const fillLight = new THREE.HemisphereLight(0xd4a264, 0x22140e, 0.85);
     scene.add(fillLight);
 
-    const throneGlow = new THREE.PointLight(0xc4453d, 3.2, 20, 1.5);
-    throneGlow.position.set(0, 3.2, -0.5);
+    const throneGlow = new THREE.PointLight(0xd94e3f, 4.4, 22, 1.4);
+    throneGlow.position.set(0, 5.0, -2.6);
     scene.add(throneGlow);
 
-    const braziers = [];
-    const brazierPositions = [
-      [-6.5, 2.4, -7],
-      [6.5, 2.4, -7],
-      [-8.5, 2.4, 3],
-      [8.5, 2.4, 3],
-    ];
-    for (const [bx, by, bz] of brazierPositions) {
-      const pLight = new THREE.PointLight(0xe59648, 2.2, 16, 1.6);
-      pLight.position.set(bx, by, bz);
-      scene.add(pLight);
-      braziers.push({ light: pLight, phase: Math.random() * Math.PI * 2 });
-    }
+    const throneRimLight = new THREE.PointLight(0xf6be6c, 2.8, 18, 1.5);
+    throneRimLight.position.set(0, 5.4, 3.2);
+    scene.add(throneRimLight);
 
-    // ===== Architectural Red Keep Great Hall Geometry =====
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x15110e,
-      roughness: 0.78,
-      metalness: 0.18,
-    });
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(32, 64), floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.02;
-    scene.add(floor);
-
-    // Engraved bronze concentric astrolabe floor rings
-    for (const [r, op] of [[4.2, 0.42], [7.8, 0.24], [11.6, 0.16], [15.4, 0.08]]) {
-      const ringGeo = new THREE.RingGeometry(r - 0.035, r + 0.035, 96);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xc89b5a,
-        transparent: true,
-        opacity: op,
-        side: THREE.DoubleSide,
-      });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.01;
-      scene.add(ring);
-    }
-
-    // Radial chamber floor spokes + glowing chamber plinth beacons
-    const domCount = Math.max(1, domains.length);
-    const domainLabelAnchors = [];
-    domains.forEach((dom, i) => {
-      const angle = (i / domCount) * Math.PI * 2 - Math.PI / 2;
-      const sx = Math.cos(angle) * 14.2;
-      const sz = Math.sin(angle) * 14.2;
-      const spokeGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(Math.cos(angle) * 2.4, 0.03, Math.sin(angle) * 2.4),
-        new THREE.Vector3(sx, 0.03, sz),
-      ]);
-      const spoke = new THREE.Line(
-        spokeGeo,
-        new THREE.LineBasicMaterial({ color: new THREE.Color(dom.color || '#c89b5a'), transparent: true, opacity: 0.22 })
-      );
-      scene.add(spoke);
-
-      const beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.34, 0.24, 16),
-        new THREE.MeshStandardMaterial({
-          color: new THREE.Color(dom.color || '#c89b5a'),
-          emissive: new THREE.Color(dom.color || '#c89b5a'),
-          emissiveIntensity: 0.65,
-          roughness: 0.4,
-        })
-      );
-      beacon.position.set(Math.cos(angle) * 12.6, 0.12, Math.sin(angle) * 12.6);
-      scene.add(beacon);
-
-      domainLabelAnchors.push({
-        id: `dom_${dom.id}`,
-        text: dom.name.toUpperCase(),
-        color: dom.color,
-        isDomain: true,
-        pos: new THREE.Vector3(Math.cos(angle) * 13.4, 0.55, Math.sin(angle) * 13.4),
-        dimmed: Boolean(domainFilter && domainFilter !== dom.id),
-      });
-    });
-
-    // Stepped Obsidian Dais & Stylized Iron Throne Blade Monolith at (0,0,0)
-    const daisMat = new THREE.MeshStandardMaterial({ color: 0x1c1613, roughness: 0.68, metalness: 0.28 });
-    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.9, 0.32, 8), daisMat);
-    step1.position.y = 0.16;
-    scene.add(step1);
-    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.0, 0.34, 8), daisMat);
-    step2.position.y = 0.48;
-    scene.add(step2);
-
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x2f2a28, metalness: 0.85, roughness: 0.32 });
-    const throneGroup = new THREE.Group();
-    throneGroup.position.set(0, 0.65, 0);
-    // Fan of forged blades rising from the seat
-    const bladeCount = 13;
-    for (let i = 0; i < bladeCount; i++) {
-      const t = (i / (bladeCount - 1)) - 0.5;
-      const bh = 2.9 - Math.abs(t) * 1.35 + (i % 2 === 0 ? 0.28 : 0);
-      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.11, bh, 4), bladeMat);
-      blade.position.set(t * 1.25, bh / 2 + 0.35, -0.35 + Math.abs(t) * 0.25);
-      blade.rotation.z = -t * 0.38;
-      blade.rotation.x = -0.14;
-      throneGroup.add(blade);
-    }
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.82), bladeMat);
-    seat.position.set(0, 0.36, 0.05);
-    throneGroup.add(seat);
-    scene.add(throneGroup);
-
-    // Towering Nave Pillars framing the throne room
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x241a16, roughness: 0.88, metalness: 0.12 });
-    for (let i = 0; i < 6; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const row = Math.floor(i / 2);
-      const px = side * 15.5;
-      const pz = -10 + row * 9;
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.9, 17, 10), pillarMat);
-      pillar.position.set(px, 8.5, pz);
-      scene.add(pillar);
-    }
-
-    // Soaring Stained-Glass Rose Window halo far down the central nave
-    const roseWindow = new THREE.Mesh(
-      new THREE.CircleGeometry(4.2, 48),
-      new THREE.MeshBasicMaterial({ color: 0xdca158, transparent: true, opacity: 0.18 })
-    );
-    roseWindow.position.set(0, 8.5, -24);
-    scene.add(roseWindow);
-    const roseFrame = new THREE.Mesh(
-      new THREE.RingGeometry(4.0, 4.35, 32),
-      new THREE.MeshBasicMaterial({ color: 0x8f2c26, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
-    );
-    roseFrame.position.set(0, 8.5, -23.9);
-    scene.add(roseFrame);
-
-    // Drifting golden ember/dust motes in 3D space
-    const moteCount = 240;
-    const motePos = new Float32Array(moteCount * 3);
-    for (let i = 0; i < moteCount; i++) {
-      motePos[i * 3] = (Math.random() - 0.5) * 34;
-      motePos[i * 3 + 1] = 0.6 + Math.random() * 14;
-      motePos[i * 3 + 2] = (Math.random() - 0.5) * 32;
-    }
-    const moteGeo = new THREE.BufferGeometry();
-    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-    const moteMat = new THREE.PointsMaterial({
-      color: 0xe6be7e,
-      size: 0.11,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-    const motes = new THREE.Points(moteGeo, moteMat);
-    scene.add(motes);
+    // ===== Build Detailed Red Keep Architecture =====
+    const hall = buildRedKeepHall(scene, domains, domainFilter);
+    const { braziers, chandeliers, banners, moteGeo, moteCount, domainLabelAnchors } = hall;
 
     // ===== 3D Knowledge Graph Nodes =====
     const graphGroup = new THREE.Group();
@@ -511,16 +372,30 @@ export function ThroneHall3D({
       }
       controls.update();
 
-      // Flicker warm torchlight braziers gently
+      // Flicker warm torchlight braziers & animated flame tongues
       for (const b of braziers) {
-        b.light.intensity = 2.0 + Math.sin(t * 5.2 + b.phase) * 0.25 + Math.cos(t * 11.4 + b.phase) * 0.1;
+        const flick = Math.sin(t * 5.6 + b.phase) * 0.14 + Math.cos(t * 12.1 + b.phase) * 0.08;
+        if (b.light) b.light.intensity = 2.9 + flick * 2.4;
+        b.flameOuter.scale.set(1 - flick * 0.25, 1 + flick * 0.9, 1 - flick * 0.25);
+        b.flameOuter.rotation.y = t * 1.4 + b.phase;
+        b.flameCore.scale.set(1, 1 + flick * 0.65, 1);
       }
 
-      // Gently drift dust motes upward
+      // Subtle chandelier candle flicker
+      for (const ch of chandeliers) {
+        ch.light.intensity = 1.55 + Math.sin(t * 4.2 + ch.phase) * 0.16;
+      }
+
+      // Gentle draft sway on hanging crimson & gold banners
+      for (const bn of banners) {
+        bn.group.rotation.x = Math.sin(t * 0.85 + bn.phase) * 0.035;
+      }
+
+      // Gently drift dust motes upward through golden god-rays
       const posAttr = moteGeo.getAttribute('position');
       for (let i = 0; i < moteCount; i++) {
-        let my = posAttr.getY(i) + 0.004;
-        if (my > 14.6) my = 0.6;
+        let my = posAttr.getY(i) + 0.005;
+        if (my > 16.5) my = 0.5;
         posAttr.setY(i, my);
       }
       posAttr.needsUpdate = true;
@@ -640,6 +515,7 @@ export function ThroneHall3D({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       controls.dispose();
+      hall.dispose();
       renderer.dispose();
     };
   }, [layout3D, visibleEdges, domains, domainFilter, onSelectId, onOpenNote, onWebGLFallback]);
