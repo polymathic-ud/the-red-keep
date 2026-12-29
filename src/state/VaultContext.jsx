@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createId, DEFAULT_DOMAINS, todayChronicleTitle } from '../db/schema';
+import { createId, DEFAULT_DOMAINS, LEGACY_GOT_DOMAIN_RENAMES, todayChronicleTitle } from '../db/schema';
 import { buildSeedVault } from '../db/seedVault';
 import {
   deleteAttachmentsForNote,
@@ -160,7 +160,20 @@ export function VaultProvider({ children }) {
           setActiveOracleId(null);
         } else {
           if (cancelled) return;
-          const loadedDomains = data.domains.length ? data.domains : DEFAULT_DOMAINS;
+          const rawDomains = data.domains.length ? data.domains : DEFAULT_DOMAINS;
+          const migratedDomains = [];
+          const loadedDomains = rawDomains.map((d) => {
+            const rename = LEGACY_GOT_DOMAIN_RENAMES[d.name];
+            if (!rename) return d;
+            const updated = { ...d, ...rename };
+            migratedDomains.push(updated);
+            return updated;
+          });
+          if (migratedDomains.length) {
+            for (const md of migratedDomains) {
+              await putRecord('domains', md);
+            }
+          }
           const validDomainIds = new Set(loadedDomains.map((d) => d.id));
           const fallbackDomainId = loadedDomains[0]?.id;
           const healedNotes = [];
@@ -177,6 +190,7 @@ export function VaultProvider({ children }) {
           }
           notesRef.current = repairedNotes;
           edgesRef.current = data.edges;
+          domainsRef.current = loadedDomains;
           setDomains(loadedDomains);
           setNotes(repairedNotes);
           setEdges(data.edges);

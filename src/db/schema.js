@@ -108,54 +108,63 @@ export const EDGE_TYPES = [
 
 export const EDGE_TYPE_MAP = Object.fromEntries(EDGE_TYPES.map((e) => [e.id, e]));
 
+export const LEGACY_GOT_DOMAIN_RENAMES = {
+  'Tower of the Hand': { name: 'Strategy & Policy', subtitle: 'Policy & Institutional Design', description: 'Leverage points, feedback loops, decision theory, and institutional design.' },
+  'Citadel of Inquiry': { name: 'Analysis & Logic', subtitle: 'Argumentation & Reasoning', description: 'First principles, falsification, probability, mental models, and rigorous critique.' },
+  "Alchemists' Guild": { name: 'Debate & Rhetoric', subtitle: 'Framing, Rebuttal & Craft', description: 'Constructives, steelmanning, rebuttal, weighing, narrative framing, and persuasion.' },
+  "Baelor's Archive": { name: 'Law & Precedent', subtitle: 'Cases, Statutes & Treaties', description: 'Case law, ratios, constitutional doctrine, statutes, international treaties, and citations.' },
+  "Maesters' Observatory": { name: 'Empirical Research', subtitle: 'Evidence, Data & Science', description: 'Studies, empirical papers, economics, technology, cognitive science, and verification.' },
+  'Shadow Court': { name: 'Philosophy & Ethics', subtitle: 'Jurisprudence & Theory', description: 'Legal theory, ethics, incentives, political philosophy, psychology, and human nature.' },
+};
+
 export const DEFAULT_DOMAINS = [
   {
     id: 'strategy',
-    name: 'Tower of the Hand',
-    subtitle: 'Strategy & Systems',
+    name: 'Strategy & Policy',
+    subtitle: 'Policy & Institutional Design',
     color: '#c89b5a',
     angle: -90, // degrees for radial throne hall
     description: 'Leverage points, feedback loops, decision theory, and institutional design.',
   },
   {
     id: 'analytics',
-    name: 'Citadel of Inquiry',
-    subtitle: 'Analysis & Epistemology',
+    name: 'Analysis & Logic',
+    subtitle: 'Argumentation & Reasoning',
     color: '#7b97ab',
     angle: -30,
     description: 'First principles, falsification, probability, mental models, and rigorous critique.',
   },
   {
     id: 'creative',
-    name: "Alchemists' Guild",
-    subtitle: 'Creative & Craft',
+    name: 'Debate & Rhetoric',
+    subtitle: 'Framing, Rebuttal & Craft',
     color: '#c95c48',
     angle: 30,
-    description: 'Narrative architecture, worldbuilding, aesthetics, lateral synthesis, and design.',
+    description: 'Constructives, steelmanning, rebuttal, weighing, narrative framing, and persuasion.',
   },
   {
     id: 'history',
-    name: "Baelor's Archive",
-    subtitle: 'History & Literature',
+    name: 'Law & Precedent',
+    subtitle: 'Cases, Statutes & Treaties',
     color: '#b8845e',
     angle: 90,
-    description: 'Patterns across civilizations, myth, biography, classic essays, and timeless prose.',
+    description: 'Case law, ratios, constitutional doctrine, statutes, international treaties, and citations.',
   },
   {
     id: 'science',
-    name: "Maesters' Observatory",
-    subtitle: 'Science & Technology',
+    name: 'Empirical Research',
+    subtitle: 'Evidence, Data & Science',
     color: '#6e9a82',
     angle: 150,
-    description: 'Computation, physics, complexity, cognitive science, and engineering craft.',
+    description: 'Studies, empirical papers, economics, technology, cognitive science, and verification.',
   },
   {
     id: 'philosophy',
-    name: 'Shadow Court',
-    subtitle: 'Philosophy & Human Nature',
+    name: 'Philosophy & Ethics',
+    subtitle: 'Jurisprudence & Theory',
     color: '#a38976',
     angle: 210,
-    description: 'Incentives, ethics, meaning, psychology, stoicism, and the unspoken rules of power.',
+    description: 'Legal theory, ethics, incentives, political philosophy, psychology, and human nature.',
   },
 ];
 

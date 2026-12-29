@@ -1121,50 +1121,208 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
   });
   disposables.push(floorMat, wallMat, pierMat, daisMat, darkStoneMat, goldMat, ironMat, bannerMat, carpetMat, lancetMat, rayMat, poolMat);
 
-  // ===== 1. Grand Checkered Marble Floor & Full-Length Crimson Carpet Runner =====
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(46, 56), floorMat);
+  // ===== Cosmic Sky Dome & Galactic Nebula Band Texture (Outer-Space Atmosphere) =====
+  const createCosmicSkyTexture = () => {
+    const cw = 1024;
+    const ch = 512;
+    const c = createCanvas(cw, ch);
+    const ctx = c.getContext('2d');
+
+    // Deep obsidian-midnight gradient with subtle warm hearth horizon beneath the Throne
+    const bg = ctx.createLinearGradient(0, 0, 0, ch);
+    bg.addColorStop(0, '#02040a');
+    bg.addColorStop(0.32, '#060a18');
+    bg.addColorStop(0.56, '#0d1020');
+    bg.addColorStop(0.76, '#15101a');
+    bg.addColorStop(1, '#0b0709');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Subtle sweeping Milky-Way dust band in muted indigo, silver-slate & faint bronze
+    ctx.save();
+    ctx.translate(cw * 0.5, ch * 0.44);
+    ctx.rotate(-0.22);
+    const band = ctx.createLinearGradient(0, -140, 0, 140);
+    band.addColorStop(0, 'rgba(30, 48, 86, 0)');
+    band.addColorStop(0.3, 'rgba(66, 86, 134, 0.14)');
+    band.addColorStop(0.5, 'rgba(138, 128, 168, 0.22)');
+    band.addColorStop(0.7, 'rgba(128, 92, 78, 0.12)');
+    band.addColorStop(1, 'rgba(20, 26, 48, 0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(-cw, -140, cw * 2, 280);
+    ctx.restore();
+
+    // Soft atmospheric nebula blooms for galactic depth
+    const nebulae = [
+      [cw * 0.22, ch * 0.34, 190, 'rgba(68, 102, 162, 0.16)'],
+      [cw * 0.78, ch * 0.42, 210, 'rgba(154, 88, 76, 0.13)'],
+      [cw * 0.5, ch * 0.28, 220, 'rgba(116, 104, 164, 0.14)'],
+      [cw * 0.5, ch * 0.62, 260, 'rgba(196, 132, 72, 0.08)'],
+    ];
+    for (const [nx, ny, nr, col] of nebulae) {
+      const ng = ctx.createRadialGradient(nx, ny, 8, nx, ny, nr);
+      ng.addColorStop(0, col);
+      ng.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = ng;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+
+    // Crisp painted micro-stars for seamless backdrop depth
+    for (let i = 0; i < 900; i++) {
+      const sx = Math.random() * cw;
+      const sy = Math.random() * ch;
+      const sr = 0.4 + Math.random() * 1.1;
+      const alpha = 0.2 + Math.random() * 0.6;
+      ctx.fillStyle = i % 5 === 0
+        ? `rgba(255, 222, 174, ${alpha})`
+        : i % 3 === 0
+          ? `rgba(190, 214, 255, ${alpha})`
+          : `rgba(240, 244, 255, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const skyTex = createCosmicSkyTexture();
+  textures.push(skyTex);
+
+  const skyMat = new THREE.MeshBasicMaterial({
+    map: skyTex,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  disposables.push(skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(210, 48, 32), skyMat);
+  scene.add(skyDome);
+
+  // ===== 0. Vast 3D Outer-Space Starfield (4,200 twinkling stars) =====
+  const starCount = 4200;
+  const starPos = new Float32Array(starCount * 3);
+  const starCols = new Float32Array(starCount * 3);
+  const palette = [
+    new THREE.Color(0xdce8ff),
+    new THREE.Color(0xfff4df),
+    new THREE.Color(0xaec8ff),
+    new THREE.Color(0xffd7a4),
+    new THREE.Color(0xffffff),
+  ];
+  for (let i = 0; i < starCount; i++) {
+    const r = 102 + Math.random() * 98;
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    starPos[i * 3 + 1] = r * Math.cos(phi) + 6;
+    starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+    const sc = palette[i % palette.length];
+    const bright = 0.55 + Math.random() * 0.45;
+    starCols[i * 3] = sc.r * bright;
+    starCols[i * 3 + 1] = sc.g * bright;
+    starCols[i * 3 + 2] = sc.b * bright;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('color', new THREE.BufferAttribute(starCols, 3));
+  // Crisp radial circular star sprite (zero square corners!)
+  const createStarSpriteTexture = () => {
+    const sc = createCanvas(64, 64);
+    const sCtx = sc.getContext('2d');
+    const sg = sCtx.createRadialGradient(32, 32, 0, 32, 32, 30);
+    sg.addColorStop(0, 'rgba(255,255,255,1)');
+    sg.addColorStop(0.22, 'rgba(255,255,255,0.92)');
+    sg.addColorStop(0.55, 'rgba(255,255,255,0.28)');
+    sg.addColorStop(1, 'rgba(255,255,255,0)');
+    sCtx.fillStyle = sg;
+    sCtx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(sc);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const starSpriteTex = createStarSpriteTexture();
+  textures.push(starSpriteTex);
+
+  const starMat = new THREE.PointsMaterial({
+    size: 1.35,
+    map: starSpriteTex,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.92,
+    alphaTest: 0.02,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  disposables.push(starGeo, starMat);
+  const starField = new THREE.Points(starGeo, starMat);
+  scene.add(starField);
+
+  // ===== 1. Monumental Circular Sanctum Platform Floating Inside the Cosmos =====
+  const sanctumR = 23.0;
+  floorTex.map.repeat.set(8, 8);
+  floorTex.bumpMap.repeat.set(8, 8);
+  floorTex.roughnessMap.repeat.set(8, 8);
+
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(sanctumR, 72), floorMat);
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, -0.02, 0);
+  floor.position.set(0, -0.02, -2.5);
   scene.add(floor);
 
-  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 34), carpetMat);
+  // Sculpted stone pedestal apron beneath the floating sanctum disk
+  const diskGeo = new THREE.CylinderGeometry(sanctumR, sanctumR * 0.82, 2.8, 72);
+  const diskMat = new THREE.MeshStandardMaterial({ color: 0x1a1314, roughness: 0.88, metalness: 0.25 });
+  disposables.push(diskGeo, diskMat);
+  const disk = new THREE.Mesh(diskGeo, diskMat);
+  disk.position.set(0, -1.46, -2.5);
+  scene.add(disk);
+
+  // Outer carved gold balustrade rim circling the Sanctuary Platform
+  const rimRing = new THREE.Mesh(new THREE.TorusGeometry(sanctumR, 0.36, 10, 96), goldMat);
+  rimRing.rotation.x = Math.PI / 2;
+  rimRing.position.set(0, 0.08, -2.5);
+  scene.add(rimRing);
+
+  // Sweeping crimson carpet runway leading straight up to the Throne dais
+  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 26), carpetMat);
   carpet.rotation.x = -Math.PI / 2;
-  carpet.position.set(0, 0.02, 7.6);
+  carpet.position.set(0, 0.02, 6.2);
   scene.add(carpet);
 
-  // Subtle bronze sanctum rings etched into the floor in front of the Throne
-  for (const [r, op] of [[5.6, 0.3], [9.2, 0.16], [12.8, 0.1]]) {
+  // Inner astrolabe rings inlaid on the marble sanctum floor
+  for (const [r, op] of [[6.8, 0.36], [12.5, 0.22], [18.5, 0.16]]) {
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(r - 0.035, r + 0.035, 96),
+      new THREE.RingGeometry(r - 0.045, r + 0.045, 96),
       new THREE.MeshBasicMaterial({ color: 0xd09e54, transparent: true, opacity: op, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, 0.03, -1.5);
+    ring.position.set(0, 0.03, -2.5);
     scene.add(ring);
   }
 
-  // ===== 2. Faithful North-End Raised Red Keep Dais & Broad Staircase =====
-  const throneZ = -15.4;
+  // ===== 2. Faithful North-Centered Raised Dais, Grand Staircase & HBO Iron Throne =====
+  const throneZ = -11.5;
   const daisGroup = new THREE.Group();
   daisGroup.position.set(0, 0, throneZ);
 
-  // Sweeping wide lower Red Keep platform against the North apse
-  const basePlat = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.85, 9.6), daisMat);
+  const basePlat = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.85, 9.8), daisMat);
   basePlat.position.set(0, 0.42, 0.4);
   daisGroup.add(basePlat);
-  const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.14, 9.9), goldMat);
+  const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(15.9, 0.14, 10.1), goldMat);
   baseTrim.position.set(0, 0.84, 0.4);
   daisGroup.add(baseTrim);
 
-  // Upper sovereign dais
-  const upperPlat = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.35, 6.2), daisMat);
+  const upperPlat = new THREE.Mesh(new THREE.BoxGeometry(9.0, 1.35, 6.2), daisMat);
   upperPlat.position.set(0, 1.52, -0.8);
   daisGroup.add(upperPlat);
-  const upperTrim = new THREE.Mesh(new THREE.BoxGeometry(9.1, 0.12, 6.45), goldMat);
+  const upperTrim = new THREE.Mesh(new THREE.BoxGeometry(9.3, 0.12, 6.45), goldMat);
   upperTrim.position.set(0, 2.2, -0.8);
   daisGroup.add(upperTrim);
 
-  // Monumental 10-step central sandstone staircase rising from the crimson carpet
   for (let i = 0; i < 10; i++) {
     const sw = i < 4 ? 5.8 : 4.6;
     const stair = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.24, 0.65), daisMat);
@@ -1176,7 +1334,6 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
   carpetStair.position.set(0, 1.15, 3.8);
   daisGroup.add(carpetStair);
 
-  // Flanking carved stone staircase balustrades
   for (const side of [-1, 1]) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.5, 5.8), pierMat);
     rail.position.set(side * 2.95, 1.18, 3.9);
@@ -1190,289 +1347,183 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     finial.position.set(side * 3.15, 2.65, 6.8);
     daisGroup.add(finial);
   }
-
   scene.add(daisGroup);
 
-  // Authentic Sculpted Overlapping-Blade Iron Throne at the apex!
+  // Reference-Exact HBO Iron Throne at the cosmic heart!
   const throne = buildAuthenticIronThrone(disposables);
   throne.position.set(0, 2.24, throneZ - 1.25);
   scene.add(throne);
 
-  // ===== 3. Towering Clustered Gothic Piers, Vault Ribs, Windows & Light Pools =====
-  const colZ = [-18.5, -10.5, -2.5, 5.5, 13.5, 20.5];
-  const colX = 15.8;
-  const colH = 15.0;
+  // Exact spatial anchor hovering right through/above the Iron Throne crown for active threads
+  const throneAnchor = new THREE.Vector3(0, 6.0, throneZ - 0.6);
+
+  // Floating open-air Stained-Glass Rose Window Portal directly behind the Throne against the stars!
+  const roseZ = throneZ - 6.8;
+  const roseMat = new THREE.MeshBasicMaterial({ map: roseTex, transparent: true, opacity: 0.9 });
+  disposables.push(roseMat);
+  const rose = new THREE.Mesh(new THREE.CircleGeometry(6.8, 56), roseMat);
+  rose.position.set(0, 10.6, roseZ);
+  scene.add(rose);
+  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(6.95, 0.45, 12, 56), darkStoneMat);
+  roseRim.position.set(0, 10.6, roseZ + 0.15);
+  scene.add(roseRim);
+  const roseGold = new THREE.Mesh(new THREE.TorusGeometry(6.58, 0.12, 8, 56), goldMat);
+  roseGold.position.set(0, 10.6, roseZ + 0.28);
+  scene.add(roseGold);
+
+  // Majestic twin Gothic apse framing towers flanking the Rose Portal (open sky all around!)
   const banners = [];
-
-  colZ.forEach((z, idx) => {
-    for (const side of [-1, 1]) {
-      const pier = new THREE.Group();
-      pier.position.set(side * colX, 0, z);
-
-      // Massive square plinth + clustered shaft + carved capital
-      const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 2.6), darkStoneMat);
-      base.position.y = 0.7;
-      pier.add(base);
-
-      const core = new THREE.Mesh(new THREE.BoxGeometry(1.75, colH, 1.75), pierMat);
-      core.position.y = colH / 2 + 0.5;
-      pier.add(core);
-
-      // 4 attached colonnettes giving authentic cathedral depth
-      for (const [ox, oz] of [[-0.85, 0], [0.85, 0], [0, -0.85], [0, 0.85]]) {
-        const sub = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, colH, 10), darkStoneMat);
-        sub.position.set(ox, colH / 2 + 0.5, oz);
-        pier.add(sub);
-      }
-
-      const collar = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.24, 2.3), goldMat);
-      collar.position.y = colH - 0.5;
-      pier.add(collar);
-
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.0, 2.8), darkStoneMat);
-      cap.position.y = colH + 0.3;
-      pier.add(cap);
-
-      scene.add(pier);
-
-      // Hanging crimson-and-gold royal banner mounted high on every inner pier!
-      if (idx >= 1 && idx <= 4) {
-        const bHolder = new THREE.Group();
-        bHolder.position.set(side * (colX - 1.3), 12.2, z);
-        bHolder.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-
-        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8), goldMat);
-        bar.rotation.z = Math.PI / 2;
-        bHolder.add(bar);
-
-        const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.55, 7.2), bannerMat);
-        cloth.position.y = -3.65;
-        bHolder.add(cloth);
-        scene.add(bHolder);
-        banners.push({ group: cloth, phase: idx * 1.15 + (side === 1 ? 0.6 : 0) });
-      }
-    }
-
-    // Pointed Gothic Transverse Ribbed Vault Arch spanning overhead
-    for (const side of [-1, 1]) {
-      const archCurve = new THREE.CubicBezierCurve3(
-        new THREE.Vector3(side * colX, colH + 0.6, z),
-        new THREE.Vector3(side * colX * 0.82, colH + 6.6, z),
-        new THREE.Vector3(side * 2.5, colH + 8.6, z),
-        new THREE.Vector3(0, colH + 9.2, z)
-      );
-      const archGeo = new THREE.TubeGeometry(archCurve, 22, 0.46, 8, false);
-      disposables.push(archGeo);
-      scene.add(new THREE.Mesh(archGeo, darkStoneMat));
-    }
-
-    const boss = new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), goldMat);
-    boss.position.set(0, colH + 9.1, z);
-    scene.add(boss);
-
-    // Tall Pointed Stained-Glass Lancet Windows + Golden God-Rays + Floor Light Pools!
-    if (idx < colZ.length - 1) {
-      const wz = (z + colZ[idx + 1]) / 2;
-      for (const side of [-1, 1]) {
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11.2), lancetMat);
-        win.position.set(side * (colX + 3.05), 8.2, wz);
-        win.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-        scene.add(win);
-
-        // Diagonal golden sunlight beams & warm floor light pools (right side stronger like King's Landing morning sun!)
-        if (side === 1 && idx <= 3) {
-          const ray = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 22), rayMat);
-          ray.position.set(8.6, 6.2, wz);
-          ray.rotation.z = -0.78;
-          scene.add(ray);
-
-          const pool = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 6.0), poolMat);
-          pool.rotation.x = -Math.PI / 2;
-          pool.position.set(3.5, 0.035, wz);
-          scene.add(pool);
-        }
-      }
-    }
-  });
-
-  // Side Red-Sandstone Curtain Walls & Upper Gallery Ledges
   for (const side of [-1, 1]) {
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 26, 54), wallMat);
-    wall.position.set(side * (colX + 3.9), 13.0, 0);
-    scene.add(wall);
+    const tower = new THREE.Group();
+    tower.position.set(side * 9.8, 0, roseZ + 0.6);
+    const tBase = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 3.2), darkStoneMat);
+    tBase.position.y = 0.9;
+    tower.add(tBase);
+    const tShaft = new THREE.Mesh(new THREE.BoxGeometry(2.1, 21.0, 2.1), pierMat);
+    tShaft.position.y = 11.4;
+    tower.add(tShaft);
+    const tCollar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.35, 2.8), goldMat);
+    tCollar.position.y = 20.5;
+    tower.add(tCollar);
+    const tSpire = new THREE.Mesh(new THREE.ConeGeometry(1.75, 4.2, 4), darkStoneMat);
+    tSpire.rotation.y = Math.PI / 4;
+    tSpire.position.y = 24.0;
+    tower.add(tSpire);
+    scene.add(tower);
 
-    const gallery = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.85, 50), darkStoneMat);
-    gallery.position.set(side * (colX + 1.8), 10.6, 0);
-    scene.add(gallery);
-  }
-
-  // Enclosed Cathedral Vault Ceiling
-  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0x1b120e, roughness: 0.94, metalness: 0.08 });
-  disposables.push(ceilingMat);
-  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(44, 54), ceilingMat);
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.set(0, 24.4, 0);
-  scene.add(ceiling);
-
-  // Corner Stone Buttresses
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const c = new THREE.Mesh(new THREE.BoxGeometry(3.4, 26, 3.4), darkStoneMat);
-      c.position.set(sx * (colX + 3.0), 13.0, sz * 23.6);
-      scene.add(c);
-    }
-  }
-
-  // ===== 4. Grand North Apse Wall Behind the Iron Throne & Stained-Glass Rose Window =====
-  const apseWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
-  apseWall.position.set(0, 12.5, -24.4);
-  scene.add(apseWall);
-
-  for (const side of [-1, 1]) {
-    const pil = new THREE.Mesh(new THREE.BoxGeometry(2.6, 25, 3.0), darkStoneMat);
-    pil.position.set(side * 8.0, 12.5, -23.1);
-    scene.add(pil);
-
-    const apseWin = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 12.4), lancetMat);
-    apseWin.position.set(side * 12.2, 9.6, -23.1);
-    scene.add(apseWin);
-
-    // Tall royal crimson banners flanking the Throne Apse
+    // Tall royal crimson banners flanking the Throne Portal
     const bh = new THREE.Group();
-    bh.position.set(side * 8.0, 14.2, -21.3);
-    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.8, 8), goldMat);
+    bh.position.set(side * 9.8, 14.8, roseZ + 2.2);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.6, 8), goldMat);
     bar.rotation.z = Math.PI / 2;
     bh.add(bar);
-    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 10.4), bannerMat);
-    cloth.position.y = -5.25;
+    const cloth = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 9.8), bannerMat);
+    cloth.position.y = -4.9;
     bh.add(cloth);
     scene.add(bh);
     banners.push({ group: cloth, phase: side === 1 ? 2.2 : 0.8 });
   }
 
-  // Towering Glowing Stained-Glass Rose Window framing the Iron Throne!
-  const rose = new THREE.Mesh(
-    new THREE.CircleGeometry(6.0, 48),
-    new THREE.MeshBasicMaterial({ map: roseTex })
-  );
-  rose.position.set(0, 11.4, -23.1);
-  scene.add(rose);
-  const roseRim = new THREE.Mesh(new THREE.TorusGeometry(6.14, 0.42, 10, 48), darkStoneMat);
-  roseRim.position.set(0, 11.4, -22.9);
-  scene.add(roseRim);
-  const roseGold = new THREE.Mesh(new THREE.TorusGeometry(5.82, 0.1, 8, 48), goldMat);
-  roseGold.position.set(0, 11.4, -22.8);
-  scene.add(roseGold);
+  // ===== 3. Grand Open-Sky Gothic Colonnade Ring (Amphitheater Framing the Cosmos) =====
+  const colRadius = 21.6;
+  const colCount = 10;
+  for (let i = 0; i < colCount; i++) {
+    const a = (i / colCount) * Math.PI * 2;
+    const cx = Math.sin(a) * colRadius;
+    const cz = Math.cos(a) * colRadius - 2.5;
+    // Leave wide unobstructed North apse opening behind the rose portal AND South royal entrance sightline!
+    if (cz < roseZ + 2.5) continue;
+    if (Math.abs(cx) < 6.5 && cz > 10) continue;
 
-  // Subtle Monumental South Entrance Wall with Oak & Iron Great Doors (360° enclosure)
-  const southWall = new THREE.Mesh(new THREE.BoxGeometry(44, 26, 2.2), wallMat);
-  southWall.position.set(0, 12.5, 25.0);
-  scene.add(southWall);
+    const pier = new THREE.Group();
+    pier.position.set(cx, 0, cz);
+    pier.lookAt(0, 0, -2.5);
 
-  const doorOak = new THREE.MeshStandardMaterial({ color: 0x331f16, roughness: 0.84, metalness: 0.12 });
-  disposables.push(doorOak);
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(7.6, 11.0, 1.4), darkStoneMat);
-  frame.position.set(0, 5.5, 23.6);
-  scene.add(frame);
-  for (const side of [-1, 1]) {
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(2.95, 9.6, 0.45), doorOak);
-    leaf.position.set(side * 1.52, 4.8, 23.2);
-    scene.add(leaf);
-    for (const hy of [2.2, 4.9, 7.6]) {
-      const strap = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.22, 0.12), ironMat);
-      strap.position.set(side * 1.52, hy, 22.92);
-      scene.add(strap);
-    }
-    const knocker = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.06, 6, 16), goldMat);
-    knocker.position.set(side * 0.56, 4.2, 22.86);
-    scene.add(knocker);
-  }
-  const southRose = new THREE.Mesh(
-    new THREE.CircleGeometry(3.8, 36),
-    new THREE.MeshBasicMaterial({ map: roseTex })
-  );
-  southRose.position.set(0, 15.8, 23.5);
-  southRose.rotation.y = Math.PI;
-  scene.add(southRose);
-  const southRoseRim = new THREE.Mesh(new THREE.TorusGeometry(3.92, 0.3, 8, 36), darkStoneMat);
-  southRoseRim.position.set(0, 15.8, 23.38);
-  scene.add(southRoseRim);
+    const pBase = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.2, 2.1), darkStoneMat);
+    pBase.position.y = 0.6;
+    pier.add(pBase);
 
-  // ===== 5. Eight Forged-Iron Braziers with Soft Flickering Flame Sprites =====
-  const braziers = [];
-  const brazierCoords = [
-    [-5.8, 0.85, throneZ + 4.4, true],
-    [5.8, 0.85, throneZ + 4.4, true],
-    [-4.8, 0.0, -5.0, true],
-    [4.8, 0.0, -5.0, true],
-    [-5.6, 0.0, 4.0, false],
-    [5.6, 0.0, 4.0, false],
-    [-5.6, 0.0, 13.0, false],
-    [5.6, 0.0, 13.0, false],
-  ];
-  brazierCoords.forEach(([bx, by, bz, hasLight], i) => {
-    const b = buildIronBrazier(bx, by, bz, ironMat, goldMat, flameTex, disposables);
-    scene.add(b.group);
-    let light = null;
-    if (hasLight) {
-      light = new THREE.PointLight(0xff9438, 3.6, 22, 1.45);
-      light.position.copy(b.basePos);
-      scene.add(light);
-    }
-    braziers.push({ ...b, light, phase: i * 1.6 + Math.random() });
-  });
+    const pShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.86, 13.8, 10), pierMat);
+    pShaft.position.y = 8.0;
+    pier.add(pShaft);
 
-  // ===== 6. Hanging Iron Ring Chandeliers =====
-  const chandeliers = [];
-  for (const cz of [-6.0, 8.0]) {
-    const cg = new THREE.Group();
-    cg.position.set(0, 14.8, cz);
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 9.6, 6), ironMat);
-    chain.position.y = 4.8;
-    cg.add(chain);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.1, 6, 24), ironMat);
-    ring.rotation.x = Math.PI / 2;
-    cg.add(ring);
-    for (let k = 0; k < 10; k++) {
-      const a = (k / 10) * Math.PI * 2;
-      const flame = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: flameTex,
-          color: 0xffd278,
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      flame.position.set(Math.cos(a) * 2.4, 0.25, Math.sin(a) * 2.4);
-      flame.scale.set(0.45, 0.65, 1);
-      cg.add(flame);
-    }
-    const cLight = new THREE.PointLight(0xffb866, 2.2, 24, 1.5);
-    cg.add(cLight);
-    scene.add(cg);
-    chandeliers.push({ light: cLight, phase: cz * 0.4 });
-  }
+    const pCollar = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.12, 8, 16), goldMat);
+    pCollar.rotation.x = Math.PI / 2;
+    pCollar.position.y = 14.5;
+    pier.add(pCollar);
 
-  // ===== 7. Radial Room Beacons (grounded gently in front of the Throne) =====
-  const domCount = Math.max(1, domains.length);
-  const domainLabelAnchors = [];
-  domains.forEach((dom, i) => {
-    const angle = (i / domCount) * Math.PI * 2 - Math.PI / 2;
-    const rx = Math.cos(angle) * 10.6;
-    const rz = Math.sin(angle) * 8.2 - 1.0;
+    const pCap = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 2.2), darkStoneMat);
+    pCap.position.y = 15.2;
+    pier.add(pCap);
 
-    const beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16, 0.26, 0.24, 8),
-      new THREE.MeshStandardMaterial({
-        color: new THREE.Color(dom.color || '#c89b5a'),
-        emissive: new THREE.Color(dom.color || '#c89b5a'),
-        emissiveIntensity: 0.72,
-        roughness: 0.35,
+    // Subtle soaring flame finial crowning each colonnade pillar overlooking the stars
+    const flame = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: flameTex,
+        color: 0xffc668,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       })
     );
-    beacon.position.set(rx, 0.12, rz);
+    flame.position.y = 16.4;
+    flame.scale.set(1.2, 1.8, 1);
+    pier.add(flame);
+
+    scene.add(pier);
+  }
+
+  // ===== 4. Sweeping Outer-Space Orbital Rings & Clean Sectoral Divisions (for 1000s of sources!) =====
+  const cosmicCenterZ = -2.5;
+  const orbitRadii = [
+    [29, 0.24, 0xc89b5a],
+    [44, 0.18, 0x8da0be],
+    [60, 0.14, 0xc89b5a],
+    [78, 0.11, 0x7b97ab],
+    [96, 0.08, 0xc89b5a],
+  ];
+  for (const [r, op, col] of orbitRadii) {
+    const oRing = new THREE.Mesh(
+      new THREE.RingGeometry(r - 0.1, r + 0.1, 144),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, side: THREE.DoubleSide, fog: false })
+    );
+    oRing.rotation.x = -Math.PI / 2;
+    oRing.position.set(0, -0.1, cosmicCenterZ);
+    scene.add(oRing);
+  }
+
+  // Elevated thin celestial equatorial halo sweeping far above the sector rings
+  const eqRing = new THREE.Mesh(
+    new THREE.TorusGeometry(62, 0.08, 8, 160),
+    new THREE.MeshBasicMaterial({ color: 0x9ab0d4, transparent: true, opacity: 0.14, fog: false })
+  );
+  eqRing.rotation.x = Math.PI / 2 + 0.18;
+  eqRing.position.set(0, 12.0, cosmicCenterZ);
+  scene.add(eqRing);
+
+  const domCount = Math.max(1, domains.length);
+  const sectorStep = (Math.PI * 2) / domCount;
+  const domainLabelAnchors = [];
+
+  domains.forEach((dom, i) => {
+    const centerAngle = (i / domCount) * Math.PI * 2 - Math.PI / 2;
+    const edgeAngle = centerAngle - sectorStep / 2;
+    const domColor = new THREE.Color(dom.color || '#c89b5a');
+
+    // Luminous radial spoke dividing outer-space sectors from r=23.5 out to r=96
+    const p1 = new THREE.Vector3(Math.cos(edgeAngle) * 23.5, -0.05, Math.sin(edgeAngle) * 23.5 + cosmicCenterZ);
+    const p2 = new THREE.Vector3(Math.cos(edgeAngle) * 96.0, -0.05, Math.sin(edgeAngle) * 96.0 + cosmicCenterZ);
+    const spokeGeo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+    const spokeMat = new THREE.LineBasicMaterial({ color: 0x9ea8bc, transparent: true, opacity: 0.24, fog: false });
+    disposables.push(spokeGeo, spokeMat);
+    scene.add(new THREE.Line(spokeGeo, spokeMat));
+
+    // Faint translucent wedge ribbon tinting the outer rim of each Sector
+    const wedgeGeo = new THREE.RingGeometry(24.0, 94.0, 24, 1, -centerAngle - sectorStep * 0.46, sectorStep * 0.92);
+    const wedgeMat = new THREE.MeshBasicMaterial({
+      color: domColor,
+      transparent: true,
+      opacity: domainFilter && domainFilter !== dom.id ? 0.01 : 0.042,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    });
+    disposables.push(wedgeGeo, wedgeMat);
+    const wedge = new THREE.Mesh(wedgeGeo, wedgeMat);
+    wedge.rotation.x = -Math.PI / 2;
+    wedge.position.set(0, -0.18, cosmicCenterZ);
+    scene.add(wedge);
+
+    // Floating Sector Beacon Pylon marking the sector's midpoint in space
+    const bx = Math.cos(centerAngle) * 44.0;
+    const bz = Math.sin(centerAngle) * 44.0 + cosmicCenterZ;
+    const isBehindThrone = Math.sin(centerAngle) < -0.65;
+    const beacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshBasicMaterial({ color: domColor, transparent: true, opacity: domainFilter && domainFilter !== dom.id ? 0.25 : 0.85, fog: false })
+    );
+    beacon.position.set(bx, isBehindThrone ? 19.5 : 1.4, bz);
     scene.add(beacon);
 
     domainLabelAnchors.push({
@@ -1480,27 +1531,67 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
       text: dom.name.toUpperCase(),
       color: dom.color,
       isDomain: true,
-      pos: new THREE.Vector3(rx, 0.65, rz),
+      pos: new THREE.Vector3(bx, isBehindThrone ? 22.8 : 3.8, bz),
       dimmed: Boolean(domainFilter && domainFilter !== dom.id),
     });
   });
 
-  // ===== 8. Warm Golden Dust Motes =====
-  const moteCount = 300;
+  // ===== 5. Six Forged-Iron Braziers Lining the Sanctum Staircase & Approach =====
+  const braziers = [];
+  const brazierCoords = [
+    [-6.2, 0.85, throneZ + 4.4, true],
+    [6.2, 0.85, throneZ + 4.4, true],
+    [-4.9, 0.0, -1.8, true],
+    [4.9, 0.0, -1.8, true],
+    [-5.4, 0.0, 8.2, false],
+    [5.4, 0.0, 8.2, false],
+  ];
+  brazierCoords.forEach(([bx, by, bz, hasLight], i) => {
+    const b = buildIronBrazier(bx, by, bz, ironMat, goldMat, flameTex, disposables);
+    scene.add(b.group);
+    let light = null;
+    if (hasLight) {
+      light = new THREE.PointLight(0xff9a44, 3.8, 26, 1.4);
+      light.position.copy(b.basePos);
+      scene.add(light);
+    }
+    braziers.push({ ...b, light, phase: i * 1.6 + Math.random() });
+  });
+
+  // Suspended celestial brass astrolabe halo above the Throne Sanctum (subtle architectural focal accent)
+  const chandeliers = [];
+  const cg = new THREE.Group();
+  cg.position.set(0, 17.8, -2.5);
+  const cRingOuter = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.08, 8, 64), goldMat);
+  cRingOuter.rotation.x = Math.PI / 2;
+  cg.add(cRingOuter);
+  const cRingInner = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.06, 8, 48), ironMat);
+  cRingInner.rotation.x = Math.PI / 2 + 0.35;
+  cg.add(cRingInner);
+  const cLight = new THREE.PointLight(0xffd088, 2.4, 38, 1.4);
+  cg.add(cLight);
+  scene.add(cg);
+  chandeliers.push({ light: cLight, phase: 0.4, group: cg });
+
+  // ===== 6. Warm Golden Dust Motes Floating in the Inner Sanctum =====
+  const moteCount = 340;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (Math.random() - 0.5) * 30;
-    motePos[i * 3 + 1] = 0.6 + Math.random() * 17;
-    motePos[i * 3 + 2] = (Math.random() - 0.5) * 38;
+    const r = Math.random() * 22;
+    const a = Math.random() * Math.PI * 2;
+    motePos[i * 3] = Math.cos(a) * r;
+    motePos[i * 3 + 1] = 0.6 + Math.random() * 20;
+    motePos[i * 3 + 2] = Math.sin(a) * r - 2.5;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   const moteMat = new THREE.PointsMaterial({
-    color: 0xffd584,
-    size: 0.24,
-    map: lightPoolTex,
+    color: 0xffd88c,
+    size: 0.34,
+    map: starSpriteTex,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.65,
+    alphaTest: 0.02,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -1513,8 +1604,11 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     banners,
     moteGeo,
     moteCount,
+    starField,
     domainLabelAnchors,
     flameTex,
+    throneAnchor,
+    cosmicCenterZ,
     dispose: () => {
       textures.forEach((t) => t.dispose());
       disposables.forEach((d) => d.dispose());

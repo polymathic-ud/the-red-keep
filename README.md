@@ -49,15 +49,16 @@ Knowledge progresses through four Zettelkasten forging stages:
 | **Tome** | *Evergreen* — atomic, original, well-linked principles and models | Burnished copper |
 | **Decree** | *Thesis* — synthesized doctrines, essays, manifestos, firm convictions | Crimson |
 
-Default **Houses & Wings (Domains)** organize the Keep around six customizable chambers (*Tower of the Hand*, *Citadel of Inquiry*, *Alchemists' Guild*, *Baelor's Archive*, *Maesters' Observatory*, *Shadow Court*). You can add, recolor, or remove Chambers anytime in **Settings → Chambers**.
+Default **Sectors (Rooms / Domains)** organize your archive around six normal, real-world disciplines (*Strategy & Policy*, *Analysis & Logic*, *Debate & Rhetoric*, *Law & Precedent*, *Empirical Research*, *Philosophy & Ethics*). Existing vaults with the older themed names automatically migrate safely without touching custom rooms or Scrolls. You can add, recolor, or remove Sectors anytime in **Settings → Rooms**.
 
 ---
 
 ## The Six Chambers & How to Use Them
 
-### 1. The Throne Hall (3D Sanctum & 2D Knowledge Graph)
-An interactive Three.js **3D Red Keep Great Hall** (with seamless **`3D | 2D`** switching to the high-DPI HTML5 Canvas fallback) featuring PMREM metallic reflections, a **reference-accurate woven HBO Iron Throne** (tall Gothic-arch radial crown of forged steel broadswords, dense criss-crossed backrest lattice, exposed central hilt/pommel cluster, flared X-crossed front pedestal skirt, knobby pommel flanks, dark recessed iron seat, hammered steel texture, and smoky mist rim halo) atop a 10-step North-dais staircase, Seven-Pointed Rose Window, leaded stained-glass lancets, clustered Gothic piers, swaying crimson-gold banners, flickering flame-sprite braziers, enclosed South Great Doors, glowing golden dust motes, and curved 3D relationship arcs.
-- **3D Sanctum Controls:** Orbit, pan, and zoom smoothly inside the enclosed hall (strict per-frame camera bounds keep you inside the walls). Jump between **`Nave`**, **`Top`**, and **`Throne`** (centered low-angle hero view) camera presets, toggle slow **`Drift`** auto-orbit, or click **`Explore Hall` / `Show Nodes`** to hide the crystal orbs and admire the unobstructed Great Hall. Nodes scale by **PageRank** centrality, elevate by maturity, and crown Decrees/pinned Scrolls with golden rings.
+### 1. The Throne Hall (Celestial 3D Sanctum & Outer-Space Sectoral Graph)
+An expansive Three.js **Celestial Red Keep Sanctum** opening into a vast **outer-space cosmic starfield** (`4,200` twinkling stars, subtle nebula dust band, orbital meridian rings, and radial **Sector** divisions) engineered for **thousands of sources** at 60 FPS via GPU `InstancedMesh` rendering.
+- **Thread-Through-The-Throne Focus:** Unfocused sources rest peacefully out in their outer-space sectoral rings. Clicking any source (or running **`Bridge`**) physically sweeps that Scroll and its connected **1-Hop** or **2-Hop** relationship thread right **through the HBO Iron Throne crown** while unrelated sources softly recede into the cosmos.
+- **3D Sanctum Controls:** Jump between **`Sanctum`** (grand wide establishing view), **`Cosmos`** (overhead galaxy-scale sector view), and **`Throne`** (centered low-angle hero close-up of the woven Iron Throne & Rose Portal). Toggle **`Drift`** auto-orbit, switch **`1-Hop | 2-Hop | Return`** when a thread is active, or click **`Explore Hall` / `Show Nodes`**.
 - **2D Layout Modes:** Switch to **`2D`** for *Throne Radial*, *Organic Force* physics, or *Maturity Tiers* columns.
 - **Auto-Weave Button:** Click **`Auto-Weave`** in the top bar (or the wand icon inside any selected node's Inspector) to automatically analyze your Scrolls and forge typed semantic links (`supports`, `contradicts`, `questions`, `derives_from`, `analogizes`, `inspires`) with confidence scores and human-readable rationales.
 - **Edge Filters:** Toggle between **All**, **Typed**, and **Tensions** (`contradicts` / `questions`).

@@ -4,14 +4,17 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EDGE_TYPE_MAP, MATURITY_MAP } from '../db/schema';
 import { buildRedKeepHall, createHallEnvironment } from '../engine/redKeepScene';
 
+const COSMIC_CENTER_Z = -2.5;
+const THRONE_CROWN_POS = new THREE.Vector3(0, 6.2, -11.4);
+const MAX_THREAD_NODES = 32;
+const MAX_REST_LABELS = 56;
+
 /**
- * Interactive 3D Red Keep Throne Room & Knowledge Constellation (Three.js).
- *  - Authentic HBO-inspired Red Keep Great Hall (via redKeepScene.js) with real
- *    PMREM metallic reflections, faithful North-dais overlapping-broadblade Iron Throne,
- *    clustered Gothic piers, stained-glass lancets, diagonal sunbeams & floor light pools,
- *    soft flickering flame sprites, swaying banners, and 360° enclosed South Great Doors.
- *  - Jewel-like luminous knowledge crystal nodes floating cleanly in the nave air in
- *    front of the Iron Throne so the room always shines unobstructed.
+ * Interactive Celestial Red Keep Sanctum & Outer-Space Sectoral Knowledge Graph (Three.js).
+ *  - Designed for thousands of sources via GPU InstancedMesh + single LineSegments buffers.
+ *  - Unfocused sources rest cleanly in outer-space sectoral orbital rings.
+ *  - Selecting any source (or Bridge path) physically sweeps its entire relationship thread
+ *    right THROUGH / across the HBO Iron Throne crown while unrelated sources recede into space.
  */
 export function ThroneHall3D({
   visibleNotes,
@@ -20,6 +23,7 @@ export function ThroneHall3D({
   domainMap,
   vaultIndex,
   selectedId,
+  threadDepth = 1,
   onSelectId,
   onOpenNote,
   showLabels,
@@ -38,6 +42,7 @@ export function ThroneHall3D({
 
   const stateRef = useRef({
     selectedId,
+    threadDepth,
     hoveredId: null,
     showLabels,
     showNodes,
@@ -52,6 +57,7 @@ export function ThroneHall3D({
 
   useEffect(() => {
     stateRef.current.selectedId = selectedId;
+    stateRef.current.threadDepth = threadDepth;
     stateRef.current.showLabels = showLabels;
     stateRef.current.showNodes = showNodes;
     stateRef.current.bridgePath = bridgePath;
@@ -59,25 +65,24 @@ export function ThroneHall3D({
     stateRef.current.bridgeEdgeSet = bridgeEdgeSet;
     stateRef.current.vaultIndex = vaultIndex;
     stateRef.current.autoDrift = autoDrift;
-  }, [selectedId, showLabels, showNodes, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, autoDrift]);
+  }, [selectedId, threadDepth, showLabels, showNodes, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, autoDrift]);
 
-  // Camera presets framed specifically for the North-dais Iron Throne & enclosed nave
+  // Camera presets for the vast Celestial Sanctum
   useEffect(() => {
     if (!cameraPreset) return;
-    if (cameraPreset.mode === 'nave') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 5.8, 17.5);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 5.2, -13.5);
-    } else if (cameraPreset.mode === 'top') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 21.4, 7.5);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 1.8, -5.5);
+    if (cameraPreset.mode === 'sanctum' || cameraPreset.mode === 'nave') {
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 14.5, 42.0);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.8, -10.5);
+    } else if (cameraPreset.mode === 'cosmos' || cameraPreset.mode === 'top') {
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 58.0, 68.0);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 1.5, COSMIC_CENTER_Z);
     } else if (cameraPreset.mode === 'throne') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 4.45, -7.8);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.95, -16.4);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 4.6, -2.6);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 5.1, -12.6);
     }
   }, [cameraPreset]);
 
-  // Compute sleek arc constellation coordinates hovering gracefully in the central nave
-  // (leaving the central sightline to the Iron Throne completely clear!)
+  // Outer-space Sectoral Constellation resting positions (scales cleanly to thousands of sources!)
   const layout3D = useMemo(() => {
     const domGroups = new Map();
     for (const d of domains) domGroups.set(d.id, []);
@@ -86,45 +91,64 @@ export function ThroneHall3D({
       domGroups.get(n.domainId).push(n);
     }
 
-    const posMap = new Map();
     const domCount = Math.max(1, domains.length);
+    const sectorStep = (Math.PI * 2) / domCount;
+    const nodeIndexMap = new Map();
 
-    const nodes = visibleNotes.map((note) => {
+    const nodes = visibleNotes.map((note, idx) => {
       const rawIdx = domains.findIndex((d) => d.id === note.domainId);
       const domIdx = rawIdx >= 0 ? rawIdx : 0;
-      const baseAngle = (domIdx / domCount) * Math.PI * 2 - Math.PI / 2;
+      const centerAngle = (domIdx / domCount) * Math.PI * 2 - Math.PI / 2;
       const members = domGroups.get(rawIdx >= 0 ? note.domainId : domains[0]?.id) || [note];
-      const pos = Math.max(0, members.indexOf(note));
+      const posInSector = Math.max(0, members.indexOf(note));
+      const count = Math.max(1, members.length);
 
-      const sector = (Math.PI * 2) / domCount;
-      const maxArc = Math.min(sector * 0.78, Math.max(0.45, members.length * 0.24));
-      const rows = members.length > 6 ? 3 : members.length > 3 ? 2 : 1;
-      const row = pos % rows;
-      const col = Math.floor(pos / rows);
-      const colCount = Math.ceil(members.length / rows);
-      const offset = colCount <= 1 ? 0 : ((col / (colCount - 1)) - 0.5) * maxArc;
+      // Deterministic pseudo-random spread for organic star-cluster depth
+      const seed = (posInSector + 1) * 127.1 + (domIdx + 1) * 311.7;
+      const hash = (k) => {
+        const v = Math.sin(seed + k * 74.7) * 43758.5453;
+        return v - Math.floor(v);
+      };
+
+      // Multi-ring radial distribution across outer space (r = 28..88)
+      const bandT = count <= 1 ? 0.25 : posInSector / count;
+      const goldenFrac = (posInSector * 0.61803398875) % 1;
+      const arcSpread = sectorStep * 0.78;
+      const angle = centerAngle + (goldenFrac - 0.5) * arcSpread;
+      const radius = count <= 12
+        ? 30 + bandT * 24 + (hash(1) - 0.5) * 4
+        : 28 + Math.sqrt(bandT) * 58 + (hash(1) - 0.5) * 3;
 
       const matRank = MATURITY_MAP[note.maturity]?.rank || 1;
-      // Wide elliptical halo hovering cleanly in the open nave air in front of the Iron Throne
-      const radiusX = (note.pinned ? 6.2 : 9.4 - matRank * 0.65) + (row - (rows - 1) / 2) * 1.5;
-      const radiusZ = (note.pinned ? 4.4 : 6.8 - matRank * 0.45) + (row - (rows - 1) / 2) * 1.1;
-
-      const x = Math.cos(baseAngle + offset) * radiusX;
-      const z = Math.sin(baseAngle + offset) * radiusZ - 1.2;
-      const y = 3.2 + matRank * 0.95 + (row * 0.55) + (note.pinned ? 0.45 : 0);
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius + COSMIC_CENTER_Z;
+      const y = 1.6 + matRank * 1.45 + (hash(2) - 0.5) * (count > 40 ? 11 : 4.5);
 
       const cent = vaultIndex.centrality.get(note.id) || 0.2;
       const deg = vaultIndex.undirMap.get(note.id)?.size || 0;
-      // Crisp luminous jewel sizes (no giant pastel beach balls!)
-      const size = 0.2 + Math.min(0.24, cent * 0.16 + deg * 0.015);
+      const baseSize = 0.28 + Math.min(0.42, cent * 0.24 + deg * 0.022) + (note.maturity === 'decree' ? 0.14 : 0);
       const domain = domainMap.get(note.domainId) || domains[0];
 
-      const vec = new THREE.Vector3(x, y, z);
-      posMap.set(note.id, vec);
-      return { id: note.id, note, domain, pos: vec, size, cent, deg };
+      const restPos = new THREE.Vector3(x, y, z);
+      nodeIndexMap.set(note.id, idx);
+      return {
+        id: note.id,
+        idx,
+        note,
+        domain,
+        restPos,
+        currPos: restPos.clone(),
+        targetPos: restPos.clone(),
+        baseSize,
+        currSize: baseSize,
+        baseColor: new THREE.Color(domain?.color || '#c89b5a'),
+        cent,
+        deg,
+        phase: hash(3) * Math.PI * 2,
+      };
     });
 
-    return { nodes, posMap };
+    return { nodes, nodeIndexMap };
   }, [visibleNotes, domains, domainMap, vaultIndex]);
 
   useEffect(() => {
@@ -144,29 +168,28 @@ export function ThroneHall3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(w, h);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.22;
+    renderer.toneMappingExposure = 1.18;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0f0907);
-    scene.fog = new THREE.FogExp2(0x160d09, 0.0155);
+    scene.background = new THREE.Color(0x03050c);
+    scene.fog = new THREE.FogExp2(0x050712, 0.0042);
 
-    // Crucial: real procedural PMREM reflection map so Iron Throne steel gleams!
     const envRT = createHallEnvironment(renderer);
     scene.environment = envRT.texture;
 
-    const camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 150);
-    camera.position.set(0, 5.8, 17.5);
+    const camera = new THREE.PerspectiveCamera(48, w / h, 0.2, 420);
+    camera.position.set(0, 14.5, 42.0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.055;
-    controls.maxDistance = 23.5;
-    controls.minDistance = 4.5;
-    controls.minPolarAngle = 0.16;
+    controls.maxDistance = 112;
+    controls.minDistance = 4.8;
+    controls.minPolarAngle = 0.12;
     controls.maxPolarAngle = Math.PI / 2 - 0.04;
-    controls.target.set(0, 5.2, -13.5);
+    controls.target.set(0, 4.8, -10.5);
     controls.update();
 
     const cancelGlide = () => {
@@ -175,120 +198,251 @@ export function ThroneHall3D({
     };
     controls.addEventListener('start', cancelGlide);
 
-    // ===== Rich Cinematic Lighting =====
-    scene.add(new THREE.AmbientLight(0x523929, 0.95));
+    // ===== Cinematic Sanctuary + Cosmic Rim Lighting =====
+    scene.add(new THREE.AmbientLight(0x524658, 0.85));
 
-    // Strong King's Landing golden sunlight angled from the high right lancets onto the Throne!
-    const sunKey = new THREE.DirectionalLight(0xffcf7a, 2.8);
-    sunKey.position.set(16, 18, -2);
+    const sunKey = new THREE.DirectionalLight(0xffd592, 2.5);
+    sunKey.position.set(22, 32, 10);
     scene.add(sunKey);
 
-    // Subtle cool moonlight fill from the South doors carving razor edges on dark steel
-    const coolRim = new THREE.DirectionalLight(0xa3bad4, 0.85);
-    coolRim.position.set(-10, 12, 22);
+    const coolRim = new THREE.DirectionalLight(0x9ab4e2, 1.05);
+    coolRim.position.set(-18, 22, 36);
     scene.add(coolRim);
 
-    scene.add(new THREE.HemisphereLight(0xd9a664, 0x24130d, 0.7));
+    scene.add(new THREE.HemisphereLight(0xaec4e8, 0x261510, 0.65));
 
-    // Warm golden backlight directly behind the Iron Throne blades
-    const throneBack = new THREE.PointLight(0xffcf88, 5.4, 24, 1.25);
-    throneBack.position.set(0, 6.4, -19.2);
+    const throneBack = new THREE.PointLight(0xffcf88, 5.8, 30, 1.25);
+    throneBack.position.set(0, 6.4, -15.5);
     scene.add(throneBack);
 
-    const throneFront = new THREE.PointLight(0xffe0b8, 5.2, 18, 1.3);
-    throneFront.position.set(0.8, 5.6, -11.4);
+    const throneFront = new THREE.PointLight(0xffe0b8, 5.4, 24, 1.3);
+    throneFront.position.set(0.8, 5.6, -7.2);
     scene.add(throneFront);
 
-    // Subtle cool side edge light revealing the forged steel blade bevels & X-crossed skirt
-    const throneRimLeft = new THREE.PointLight(0xb8cbe0, 3.0, 14, 1.4);
-    throneRimLeft.position.set(-4.2, 4.8, -13.2);
+    const throneRimLeft = new THREE.PointLight(0xb8cbe0, 3.2, 18, 1.4);
+    throneRimLeft.position.set(-4.2, 4.8, -9.2);
     scene.add(throneRimLeft);
 
-    // ===== Build Authentic Red Keep Great Hall =====
+    // ===== Build Grand Celestial Red Keep Sanctum =====
     const hall = buildRedKeepHall(scene, domains, domainFilter);
-    const { braziers, chandeliers, banners, moteGeo, moteCount, domainLabelAnchors, flameTex } = hall;
+    const { braziers, chandeliers, banners, moteGeo, moteCount, starField, domainLabelAnchors, flameTex } = hall;
 
-    // ===== Floating Luminous Crystal / Star Knowledge Nodes =====
+    // ===== High-Performance GPU Instanced Nodes (scales to 1000s of sources!) =====
     const graphGroup = new THREE.Group();
     scene.add(graphGroup);
-    const nodeMeshes = [];
-    const nodeData = [];
 
-    const crystalGeo = new THREE.OctahedronGeometry(1, 1);
-    const haloGeo = new THREE.TorusGeometry(1.65, 0.055, 8, 32);
+    const nodeCount = Math.max(0, layout3D.nodes.length);
+    const crystalGeo = new THREE.OctahedronGeometry(1, 0);
+    const crystalMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      fog: false,
+    });
+    const instancedNodes = nodeCount > 0 ? new THREE.InstancedMesh(crystalGeo, crystalMat, nodeCount) : null;
+    if (instancedNodes) {
+      instancedNodes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      instancedNodes.frustumCulled = false;
+      graphGroup.add(instancedNodes);
+    }
 
-    for (const n of layout3D.nodes) {
-      const col = new THREE.Color(n.domain?.color || '#c89b5a');
-      const mat = new THREE.MeshStandardMaterial({
-        color: col,
-        emissive: col,
-        emissiveIntensity: n.note.maturity === 'decree' ? 1.15 : n.note.maturity === 'tome' ? 0.78 : 0.55,
-        roughness: 0.16,
-        metalness: 0.65,
-        transparent: true,
-        opacity: 0.94,
-      });
-      const mesh = new THREE.Mesh(crystalGeo, mat);
-      mesh.position.copy(n.pos);
-      mesh.scale.setScalar(n.size);
-      mesh.userData = { noteId: n.id, baseColor: col, baseSize: n.size };
-      graphGroup.add(mesh);
+    // Soft additive star-glow halo for every source (1 single Points draw call!)
+    const glowPos = new Float32Array(Math.max(1, nodeCount) * 3);
+    const glowCols = new Float32Array(Math.max(1, nodeCount) * 3);
+    const glowGeo = new THREE.BufferGeometry();
+    glowGeo.setAttribute('position', new THREE.BufferAttribute(glowPos, 3));
+    glowGeo.setAttribute('color', new THREE.BufferAttribute(glowCols, 3));
+    const glowMat = new THREE.PointsMaterial({
+      size: 2.35,
+      map: flameTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const glowPoints = nodeCount > 0 ? new THREE.Points(glowGeo, glowMat) : null;
+    if (glowPoints) {
+      glowPoints.frustumCulled = false;
+      graphGroup.add(glowPoints);
+    }
 
-      // Soft magical star-glow sprite halo
-      const glowMat = new THREE.SpriteMaterial({
-        map: flameTex,
-        color: col,
-        transparent: true,
-        opacity: n.note.maturity === 'decree' ? 0.55 : 0.3,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const glow = new THREE.Sprite(glowMat);
-      glow.scale.setScalar(3.6);
-      mesh.add(glow);
+    // ===== Resting Outer-Space Edges (single LineSegments draw call!) =====
+    const segPositions = [];
+    const segColors = [];
+    const restingPairs = [];
+    for (const e of visibleEdges) {
+      const si = layout3D.nodeIndexMap.get(e.sourceId);
+      const ti = layout3D.nodeIndexMap.get(e.targetId);
+      if (si === undefined || ti === undefined) continue;
+      const na = layout3D.nodes[si];
+      const nb = layout3D.nodes[ti];
+      const meta = EDGE_TYPE_MAP[e.type] || EDGE_TYPE_MAP.links;
+      const ec = new THREE.Color(meta.color);
+      segPositions.push(na.restPos.x, na.restPos.y, na.restPos.z, nb.restPos.x, nb.restPos.y, nb.restPos.z);
+      segColors.push(ec.r, ec.g, ec.b, ec.r, ec.g, ec.b);
+      restingPairs.push({ si, ti, e });
+    }
+    const restEdgeGeo = new THREE.BufferGeometry();
+    if (segPositions.length > 0) {
+      restEdgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(segPositions, 3));
+      restEdgeGeo.setAttribute('color', new THREE.Float32BufferAttribute(segColors, 3));
+    }
+    const restEdgeMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      fog: false,
+    });
+    const restEdgeMesh = segPositions.length > 0 ? new THREE.LineSegments(restEdgeGeo, restEdgeMat) : null;
+    if (restEdgeMesh) graphGroup.add(restEdgeMesh);
 
-      let halo = null;
-      if (n.note.maturity === 'decree' || n.note.pinned) {
-        const hMat = new THREE.MeshBasicMaterial({
-          color: 0xf4cf86,
-          transparent: true,
-          opacity: 0.78,
-        });
-        halo = new THREE.Mesh(haloGeo, hMat);
-        halo.rotation.x = Math.PI / 2.2;
-        mesh.add(halo);
+    // ===== Active Thread Swept Conduit Lines (updated dynamically through the Throne!) =====
+    const threadGroup = new THREE.Group();
+    graphGroup.add(threadGroup);
+    let activeThreadKey = '';
+    let activeThreadLines = [];
+    let activeThreadSet = new Set();
+    let activeFocusId = null;
+
+    const clearThreadLines = () => {
+      for (const tl of activeThreadLines) {
+        threadGroup.remove(tl.line);
+        tl.geo.dispose();
+        tl.mat.dispose();
+      }
+      activeThreadLines = [];
+    };
+
+    const goldColor = new THREE.Color(0xf6d388);
+    const dimStarColor = new THREE.Color(0x52607a);
+    const tmpColor = new THREE.Color();
+    const dummy = new THREE.Object3D();
+
+    const rebuildActiveThread = (st) => {
+      const hasBridge = Boolean(st.bridgePath && st.bridgePath.length > 1);
+      const focusId = st.selectedId;
+      const key = hasBridge
+        ? `B:${st.bridgePath.join('|')}`
+        : focusId
+          ? `F:${focusId}:${st.threadDepth}`
+          : 'NONE';
+
+      if (key === activeThreadKey) return;
+      activeThreadKey = key;
+      clearThreadLines();
+      activeThreadSet = new Set();
+      activeFocusId = focusId;
+
+      // Reset all targets back to their outer-space Sectoral resting positions
+      for (const n of layout3D.nodes) {
+        n.targetPos.copy(n.restPos);
       }
 
-      nodeMeshes.push(mesh);
-      nodeData.push({ ...n, mesh, halo, glow, basePos: n.pos.clone(), phase: Math.random() * Math.PI * 2 });
-    }
+      if (hasBridge) {
+        const ordered = st.bridgePath
+          .map((id) => layout3D.nodeIndexMap.get(id))
+          .filter((i) => i !== undefined);
 
-    // ===== Delicate Curved 3D Relationship Arcs =====
-    const edgeLines = [];
-    for (const e of visibleEdges) {
-      const a = layout3D.posMap.get(e.sourceId);
-      const b = layout3D.posMap.get(e.targetId);
-      if (!a || !b) continue;
+        ordered.forEach((ni, k) => {
+          const nd = layout3D.nodes[ni];
+          activeThreadSet.add(nd.id);
+          const u = ordered.length <= 1 ? 0 : (k / (ordered.length - 1)) * 2 - 1;
+          // Sweep the Bridge path cleanly right across the Iron Throne crown!
+          nd.targetPos.set(
+            u * Math.min(14.5, ordered.length * 3.1),
+            5.6 + (1 - Math.abs(u)) * 1.4,
+            -11.0 + Math.abs(u) * 3.6
+          );
+        });
 
-      const meta = EDGE_TYPE_MAP[e.type] || EDGE_TYPE_MAP.links;
-      const dist = a.distanceTo(b);
-      const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
-      mid.y += Math.min(3.2, dist * 0.18 + 0.45);
+        for (let k = 0; k < ordered.length - 1; k++) {
+          const a = layout3D.nodes[ordered[k]];
+          const b = layout3D.nodes[ordered[k + 1]];
+          const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 22 }, () => new THREE.Vector3()));
+          const mat = new THREE.LineBasicMaterial({ color: goldColor, transparent: true, opacity: 0.96, fog: false });
+          const line = new THREE.Line(geo, mat);
+          threadGroup.add(line);
+          activeThreadLines.push({ a, b, geo, mat, isBridge: true });
+        }
+        return;
+      }
 
-      const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-      const points = curve.getPoints(24);
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
-      const lineMat = new THREE.LineBasicMaterial({
-        color: new THREE.Color(meta.color),
-        transparent: true,
-        opacity: e.implicit ? 0.16 : 0.42,
+      if (!focusId || !layout3D.nodeIndexMap.has(focusId)) return;
+
+      // BFS up to threadDepth (1 or 2 hops) capped cleanly for huge vaults
+      const focalNode = layout3D.nodes[layout3D.nodeIndexMap.get(focusId)];
+      activeThreadSet.add(focusId);
+      focalNode.targetPos.copy(THRONE_CROWN_POS);
+
+      const visited = new Map([[focusId, 0]]);
+      const queue = [focusId];
+      const hop1 = [];
+      const hop2 = [];
+
+      while (queue.length > 0 && visited.size < MAX_THREAD_NODES) {
+        const curr = queue.shift();
+        const depth = visited.get(curr);
+        if (depth >= st.threadDepth) continue;
+        const nbs = st.vaultIndex.undirMap.get(curr) || new Set();
+        for (const nb of nbs) {
+          if (visited.has(nb) || !layout3D.nodeIndexMap.has(nb)) continue;
+          if (visited.size >= MAX_THREAD_NODES) break;
+          visited.set(nb, depth + 1);
+          activeThreadSet.add(nb);
+          queue.push(nb);
+          if (depth + 1 === 1) hop1.push(nb);
+          else hop2.push(nb);
+        }
+      }
+
+      // Arrange 1-hop neighbors in a luminous crescent framing the Iron Throne!
+      hop1.forEach((id, k) => {
+        const nd = layout3D.nodes[layout3D.nodeIndexMap.get(id)];
+        const u = hop1.length === 1 ? 0 : (k / (hop1.length - 1)) * 2 - 1;
+        const angle = u * 1.18;
+        nd.targetPos.set(
+          Math.sin(angle) * 9.8,
+          4.2 + (1 - Math.abs(u)) * 1.8 + (k % 2) * 0.9,
+          -10.2 + Math.cos(angle) * 7.8
+        );
       });
-      const line = new THREE.Line(lineGeo, lineMat);
-      graphGroup.add(line);
-      edgeLines.push({ edge: e, line, mat: lineMat, baseColor: new THREE.Color(meta.color), baseOpacity: e.implicit ? 0.16 : 0.42 });
-    }
 
-    // ===== Pointer Raycasting =====
+      // Arrange 2-hop neighbors in a wider secondary halo framing the Sanctum steps!
+      hop2.forEach((id, k) => {
+        const nd = layout3D.nodes[layout3D.nodeIndexMap.get(id)];
+        const u = hop2.length === 1 ? 0 : (k / (hop2.length - 1)) * 2 - 1;
+        const angle = u * 1.38;
+        nd.targetPos.set(
+          Math.sin(angle) * 16.5,
+          3.4 + (k % 3) * 1.4,
+          -8.4 + Math.cos(angle) * 13.8
+        );
+      });
+
+      // Spawn bright dynamic arcs linking every pair inside the active thread
+      for (const pair of restingPairs) {
+        if (!activeThreadSet.has(pair.e.sourceId) || !activeThreadSet.has(pair.e.targetId)) continue;
+        const a = layout3D.nodes[pair.si];
+        const b = layout3D.nodes[pair.ti];
+        const meta = EDGE_TYPE_MAP[pair.e.type] || EDGE_TYPE_MAP.links;
+        const touchesFocal = pair.e.sourceId === focusId || pair.e.targetId === focusId;
+        const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 22 }, () => new THREE.Vector3()));
+        const mat = new THREE.LineBasicMaterial({
+          color: touchesFocal ? goldColor : new THREE.Color(meta.color),
+          transparent: true,
+          opacity: touchesFocal ? 0.94 : 0.62,
+          fog: false,
+        });
+        const line = new THREE.Line(geo, mat);
+        threadGroup.add(line);
+        activeThreadLines.push({ a, b, geo, mat, isBridge: false, touchesFocal });
+      }
+    };
+
+    // ===== Pointer Raycasting over GPU InstancedMesh =====
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
@@ -299,34 +453,34 @@ export function ThroneHall3D({
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
     };
 
+    const pickNodeAt = (ev) => {
+      if (!instancedNodes || !stateRef.current.showNodes) return null;
+      setPointerFromEvent(ev);
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObject(instancedNodes, false);
+      if (!hits.length || hits[0].instanceId === undefined) return null;
+      return layout3D.nodes[hits[0].instanceId] || null;
+    };
+
     const onPointerDown = (ev) => {
       downPos = { x: ev.clientX, y: ev.clientY };
     };
 
     const onPointerMove = (ev) => {
-      if (!stateRef.current.showNodes) {
-        setHoveredLabel(null);
-        return;
-      }
-      setPointerFromEvent(ev);
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(nodeMeshes, false);
-      if (hits.length > 0) {
-        const hitId = hits[0].object.userData.noteId;
-        stateRef.current.hoveredId = hitId;
+      const hit = pickNodeAt(ev);
+      if (hit) {
+        stateRef.current.hoveredId = hit.id;
         renderer.domElement.style.cursor = 'pointer';
-        const info = nodeData.find((d) => d.id === hitId);
-        if (info) {
-          setHoveredLabel({
-            id: info.id,
-            title: info.note.title,
-            chamber: info.domain?.name || '',
-            color: info.domain?.color || '#c89b5a',
-            deg: info.deg,
-            x: ev.clientX - container.getBoundingClientRect().left,
-            y: ev.clientY - container.getBoundingClientRect().top,
-          });
-        }
+        const rect = container.getBoundingClientRect();
+        setHoveredLabel({
+          id: hit.id,
+          title: hit.note.title,
+          chamber: hit.domain?.name || '',
+          color: hit.domain?.color || '#c89b5a',
+          deg: hit.deg,
+          x: ev.clientX - rect.left,
+          y: ev.clientY - rect.top,
+        });
       } else {
         stateRef.current.hoveredId = null;
         renderer.domElement.style.cursor = 'grab';
@@ -337,19 +491,13 @@ export function ThroneHall3D({
     const onPointerUp = (ev) => {
       if (!stateRef.current.showNodes) return;
       if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) return;
-      setPointerFromEvent(ev);
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(nodeMeshes, false);
-      if (hits.length > 0) onSelectId?.(hits[0].object.userData.noteId);
-      else onSelectId?.(null);
+      const hit = pickNodeAt(ev);
+      onSelectId?.(hit ? hit.id : null);
     };
 
     const onDoubleClick = (ev) => {
-      if (!stateRef.current.showNodes) return;
-      setPointerFromEvent(ev);
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(nodeMeshes, false);
-      if (hits.length > 0) onOpenNote?.(hits[0].object.userData.noteId);
+      const hit = pickNodeAt(ev);
+      if (hit) onOpenNote?.(hit.id);
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -370,7 +518,8 @@ export function ThroneHall3D({
     // ===== 60fps Animation Loop =====
     let rafId = 0;
     const clock = new THREE.Clock();
-    const goldColor = new THREE.Color(0xf6d388);
+    const curveMid = new THREE.Vector3();
+    const curvePt = new THREE.Vector3();
     let frameCount = 0;
 
     const animate = () => {
@@ -379,109 +528,146 @@ export function ThroneHall3D({
       const st = stateRef.current;
 
       graphGroup.visible = Boolean(st.showNodes);
+      rebuildActiveThread(st);
 
-      controls.autoRotate = Boolean(st.autoDrift && !st.selectedId);
-      controls.autoRotateSpeed = 0.34;
+      const hasThread = activeThreadSet.size > 0;
+      const hasBridge = Boolean(st.bridgePath && st.bridgePath.length > 1);
+
+      controls.autoRotate = Boolean(st.autoDrift && !st.selectedId && !hasBridge);
+      controls.autoRotateSpeed = 0.22;
 
       if (st.camTargetPos && st.camTargetLook) {
         camera.position.lerp(st.camTargetPos, 0.08);
         controls.target.lerp(st.camTargetLook, 0.08);
-        if (camera.position.distanceTo(st.camTargetPos) < 0.08) {
+        if (camera.position.distanceTo(st.camTargetPos) < 0.14) {
           st.camTargetPos = null;
           st.camTargetLook = null;
         }
       }
       controls.update();
 
-      // Strict per-frame bounding-box lock so camera NEVER leaves the Red Keep Great Hall
-      controls.target.x = Math.max(-8.0, Math.min(8.0, controls.target.x));
-      controls.target.y = Math.max(1.2, Math.min(10.5, controls.target.y));
-      controls.target.z = Math.max(-17.5, Math.min(8.0, controls.target.z));
+      // Grand spherical safety clamp inside the colossal r=210 cosmic dome!
+      const cLen = Math.hypot(camera.position.x, camera.position.z - COSMIC_CENTER_Z);
+      if (cLen > 108) {
+        const s = 108 / cLen;
+        camera.position.x *= s;
+        camera.position.z = COSMIC_CENTER_Z + (camera.position.z - COSMIC_CENTER_Z) * s;
+      }
+      camera.position.y = Math.max(2.0, Math.min(88.0, camera.position.y));
+      controls.target.x = Math.max(-48, Math.min(48, controls.target.x));
+      controls.target.y = Math.max(0.5, Math.min(28, controls.target.y));
+      controls.target.z = Math.max(-52, Math.min(42, controls.target.z));
 
-      camera.position.x = Math.max(-13.8, Math.min(13.8, camera.position.x));
-      camera.position.y = Math.max(1.6, Math.min(21.8, camera.position.y));
-      camera.position.z = Math.max(-20.2, Math.min(21.6, camera.position.z));
-
-      // Animate soft additive flame sprites inside every brazier
+      // Gentle ambient motion across the Celestial Red Keep
+      if (starField) starField.rotation.y = t * 0.004;
       for (const b of braziers) {
         const flick = Math.sin(t * 6.4 + b.phase) * 0.14 + Math.cos(t * 13.7 + b.phase) * 0.07;
-        if (b.light) b.light.intensity = 3.5 + flick * 2.8;
+        if (b.light) b.light.intensity = 3.6 + flick * 2.6;
         for (const fs of b.sprites) {
-          const sx = fs.baseS * (0.82 + Math.sin(t * 8.2 + b.phase + fs.offset) * 0.12);
-          const sy = fs.baseS * (1.3 + flick * 0.9);
-          fs.sprite.scale.set(sx, sy, 1);
+          fs.sprite.scale.set(
+            fs.baseS * (0.82 + Math.sin(t * 8.2 + b.phase + fs.offset) * 0.12),
+            fs.baseS * (1.3 + flick * 0.9),
+            1
+          );
         }
       }
-
       for (const ch of chandeliers) {
-        ch.light.intensity = 2.1 + Math.sin(t * 4.5 + ch.phase) * 0.2;
+        ch.light.intensity = 2.2 + Math.sin(t * 4.2 + ch.phase) * 0.2;
+        if (ch.group) ch.group.rotation.y = t * 0.06;
       }
-
       for (const bn of banners) {
-        bn.group.rotation.x = Math.sin(t * 0.8 + bn.phase) * 0.032;
+        bn.group.rotation.x = Math.sin(t * 0.78 + bn.phase) * 0.032;
       }
-
       const posAttr = moteGeo.getAttribute('position');
       for (let i = 0; i < moteCount; i++) {
         let my = posAttr.getY(i) + 0.005;
-        if (my > 17.5) my = 0.6;
+        if (my > 20.5) my = 0.6;
         posAttr.setY(i, my);
       }
       posAttr.needsUpdate = true;
 
-      // Spotlight active ego-network / Hidden Bridge
-      const focusId = st.hoveredId || st.selectedId;
-      const focusNeighbors = focusId ? st.vaultIndex.undirMap.get(focusId) || new Set() : null;
-      const hasBridge = Boolean(st.bridgePath && st.bridgePath.length > 1);
+      // Update every GPU instanced node + glow halo smoothly
+      if (instancedNodes && glowPoints) {
+        const gp = glowGeo.getAttribute('position');
+        const gc = glowGeo.getAttribute('color');
 
-      for (const nd of nodeData) {
-        const isSel = nd.id === st.selectedId;
-        const isHov = nd.id === st.hoveredId;
-        const isBr = hasBridge && st.bridgeSet.has(nd.id);
-        const isNb = focusNeighbors ? focusNeighbors.has(nd.id) : false;
+        for (let i = 0; i < layout3D.nodes.length; i++) {
+          const nd = layout3D.nodes[i];
+          const inThread = activeThreadSet.has(nd.id);
+          const isFocal = nd.id === activeFocusId;
+          const isHov = nd.id === st.hoveredId;
 
-        nd.mesh.position.y = nd.basePos.y + Math.sin(t * 1.1 + nd.phase) * 0.09;
-        nd.mesh.rotation.y = t * 0.4 + nd.phase;
-        if (nd.halo) nd.halo.rotation.z = t * 0.5 + nd.phase;
+          // Smooth glide between Outer-Space Sector ring <-> Throne Crown Nexus!
+          nd.currPos.lerp(nd.targetPos, 0.085);
+          const bob = Math.sin(t * (inThread ? 1.5 : 0.9) + nd.phase) * (inThread ? 0.14 : 0.22);
 
-        let targetOp = 0.94;
-        let targetEm = nd.note.maturity === 'decree' ? 1.15 : nd.note.maturity === 'tome' ? 0.78 : 0.55;
-        let targetScale = nd.size;
+          let targetScale = nd.baseSize;
+          if (hasThread) {
+            if (isFocal) targetScale = 0.92;
+            else if (inThread) targetScale = hasBridge ? 0.72 : 0.56;
+            else targetScale = nd.baseSize * 0.58;
+          } else if (isHov) {
+            targetScale = nd.baseSize * 1.48;
+          }
+          nd.currSize += (targetScale - nd.currSize) * 0.14;
 
-        if (hasBridge) {
-          targetOp = isBr ? 1 : 0.14;
-          targetEm = isBr ? 1.65 : 0.12;
-          targetScale = isBr ? nd.size * 1.3 : nd.size * 0.85;
-        } else if (focusId) {
-          const lit = isSel || isHov || isNb;
-          targetOp = lit ? 1 : 0.16;
-          targetEm = isSel || isHov ? 1.7 : isNb ? 0.95 : 0.1;
-          targetScale = isSel || isHov ? nd.size * 1.42 : nd.size;
+          dummy.position.set(nd.currPos.x, nd.currPos.y + bob, nd.currPos.z);
+          dummy.rotation.set(t * 0.22 + nd.phase, t * 0.45 + nd.phase, 0);
+          dummy.scale.setScalar(nd.currSize);
+          dummy.updateMatrix();
+          instancedNodes.setMatrixAt(i, dummy.matrix);
+
+          if (hasBridge && inThread) {
+            tmpColor.copy(goldColor);
+          } else if (isFocal) {
+            tmpColor.copy(goldColor).lerp(new THREE.Color(0xffffff), 0.35);
+          } else if (hasThread && !inThread) {
+            tmpColor.copy(dimStarColor);
+          } else {
+            tmpColor.copy(nd.baseColor);
+          }
+          instancedNodes.setColorAt(i, tmpColor);
+
+          gp.setXYZ(i, nd.currPos.x, nd.currPos.y + bob, nd.currPos.z);
+          const gBoost = isFocal ? 1.35 : inThread ? 1.05 : hasThread ? 0.16 : 0.72;
+          gc.setXYZ(i, tmpColor.r * gBoost, tmpColor.g * gBoost, tmpColor.b * gBoost);
         }
 
-        nd.mesh.material.opacity += (targetOp - nd.mesh.material.opacity) * 0.18;
-        nd.mesh.material.emissiveIntensity += (targetEm - nd.mesh.material.emissiveIntensity) * 0.18;
-        nd.mesh.material.color.copy(isBr ? goldColor : nd.mesh.userData.baseColor);
-        nd.mesh.material.emissive.copy(isBr ? goldColor : nd.mesh.userData.baseColor);
-        nd.glow.material.opacity = targetOp * (isSel || isHov || isBr ? 0.78 : nd.note.maturity === 'decree' ? 0.5 : 0.28);
-        const s = nd.mesh.scale.x + (targetScale - nd.mesh.scale.x) * 0.18;
-        nd.mesh.scale.setScalar(s);
+        instancedNodes.instanceMatrix.needsUpdate = true;
+        if (instancedNodes.instanceColor) instancedNodes.instanceColor.needsUpdate = true;
+        gp.needsUpdate = true;
+        gc.needsUpdate = true;
       }
 
-      for (const el of edgeLines) {
-        const isBr = hasBridge && st.bridgeEdgeSet.has(`${el.edge.sourceId}|${el.edge.targetId}`);
-        const isFocus = focusId && (el.edge.sourceId === focusId || el.edge.targetId === focusId);
+      // Dim resting cosmic web softly when an active thread is brought through the Throne!
+      if (restEdgeMesh) {
+        const targetEdgeOp = hasThread ? 0.035 : 0.22;
+        restEdgeMat.opacity += (targetEdgeOp - restEdgeMat.opacity) * 0.1;
+      }
 
-        let targetOp = el.baseOpacity;
-        if (hasBridge) targetOp = isBr ? 0.98 : 0.025;
-        else if (focusId) targetOp = isFocus ? 0.92 : 0.03;
-
-        el.mat.opacity += (targetOp - el.mat.opacity) * 0.18;
-        el.mat.color.copy(isBr ? goldColor : el.baseColor);
+      // Update live Bezier conduit curves flowing THROUGH the Throne crown!
+      for (const tl of activeThreadLines) {
+        const pAttr = tl.geo.getAttribute('position');
+        const a = tl.a.currPos;
+        const b = tl.b.currPos;
+        curveMid.addVectors(a, b).multiplyScalar(0.5);
+        curveMid.y += Math.max(1.4, a.distanceTo(b) * 0.16);
+        for (let k = 0; k < 22; k++) {
+          const s = k / 21;
+          const inv = 1 - s;
+          curvePt.set(
+            inv * inv * a.x + 2 * inv * s * curveMid.x + s * s * b.x,
+            inv * inv * a.y + 2 * inv * s * curveMid.y + s * s * b.y,
+            inv * inv * a.z + 2 * inv * s * curveMid.z + s * s * b.z
+          );
+          pAttr.setXYZ(k, curvePt.x, curvePt.y, curvePt.z);
+        }
+        pAttr.needsUpdate = true;
       }
 
       renderer.render(scene, camera);
 
+      // Project crisp screen labels for Sector Beacons + Active Thread (capped for 1000s of sources!)
       if (frameCount++ % 3 === 0) {
         const cw = container.clientWidth;
         const ch = container.clientHeight;
@@ -502,25 +688,25 @@ export function ThroneHall3D({
             });
           }
 
-          for (const nd of nodeData) {
-            const isImportant =
-              st.showLabels ||
-              nd.id === st.selectedId ||
-              nd.id === st.hoveredId ||
-              (hasBridge && st.bridgeSet.has(nd.id));
-            if (!isImportant) continue;
-            const p = nd.mesh.position.clone();
-            p.y += nd.size + 0.38;
+          let shownCount = 0;
+          for (const nd of layout3D.nodes) {
+            const inThread = activeThreadSet.has(nd.id);
+            const isFocal = nd.id === activeFocusId || nd.id === st.hoveredId;
+            const show = isFocal || inThread || (!hasThread && st.showLabels && shownCount < MAX_REST_LABELS);
+            if (!show) continue;
+            const p = nd.currPos.clone();
+            p.y += nd.currSize + 0.55;
             p.project(camera);
             if (p.z < -1 || p.z > 1) continue;
             const sx = (p.x * 0.5 + 0.5) * cw;
             const sy = (-p.y * 0.5 + 0.5) * ch;
-            if (sx < 10 || sx > cw - 10 || sy < 56 || sy > ch - 28) continue;
+            if (sx < 14 || sx > cw - 14 || sy < 58 || sy > ch - 28) continue;
+            shownCount += 1;
             nextLabels.push({
               id: nd.id,
-              text: nd.note.title.length > 22 ? `${nd.note.title.slice(0, 21)}…` : nd.note.title,
-              color: hasBridge && st.bridgeSet.has(nd.id) ? '#f6d892' : '#ece0ce',
-              active: nd.id === st.selectedId || nd.id === st.hoveredId || (hasBridge && st.bridgeSet.has(nd.id)),
+              text: nd.note.title.length > 26 ? `${nd.note.title.slice(0, 25)}…` : nd.note.title,
+              color: isFocal ? '#ffe2a0' : hasBridge && inThread ? '#f6d892' : '#ece0ce',
+              active: isFocal || (hasBridge && inThread),
               x: sx,
               y: sy,
             });
@@ -540,7 +726,14 @@ export function ThroneHall3D({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      clearThreadLines();
       controls.dispose();
+      crystalGeo.dispose();
+      crystalMat.dispose();
+      glowGeo.dispose();
+      glowMat.dispose();
+      restEdgeGeo.dispose();
+      restEdgeMat.dispose();
       hall.dispose();
       envRT.dispose();
       renderer.dispose();
@@ -561,12 +754,13 @@ export function ThroneHall3D({
                 left: lbl.x,
                 top: lbl.y,
                 transform: 'translate(-50%, -50%)',
-                fontFamily: 'var(--font-display)',
-                fontSize: 9.5,
-                letterSpacing: '0.13em',
+                fontFamily: 'var(--font-sans)',
+                fontSize: 10,
+                fontWeight: 600,
+                letterSpacing: '0.16em',
                 color: lbl.color,
-                opacity: lbl.dimmed ? 0.18 : 0.72,
-                textShadow: '0 1px 8px rgba(0,0,0,0.95)',
+                opacity: lbl.dimmed ? 0.16 : 0.85,
+                textShadow: '0 2px 10px rgba(0,0,0,0.95)',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -580,14 +774,14 @@ export function ThroneHall3D({
                 left: lbl.x,
                 top: lbl.y,
                 transform: 'translate(-50%, -100%)',
-                fontSize: lbl.active ? 11 : 9.8,
+                fontSize: lbl.active ? 11.5 : 10,
                 fontWeight: lbl.active ? 600 : 400,
                 color: lbl.color,
-                background: lbl.active ? 'rgba(18,14,12,0.9)' : 'rgba(12,9,8,0.58)',
-                border: lbl.active ? '1px solid rgba(200,155,90,0.45)' : '1px solid transparent',
-                padding: '1px 6px',
-                borderRadius: 3,
-                textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+                background: lbl.active ? 'rgba(18,14,12,0.92)' : 'rgba(8,10,18,0.68)',
+                border: lbl.active ? '1px solid rgba(200,155,90,0.55)' : '1px solid rgba(255,255,255,0.08)',
+                padding: '2px 7px',
+                borderRadius: 4,
+                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
                 whiteSpace: 'nowrap',
               }}
             >
@@ -613,7 +807,7 @@ export function ThroneHall3D({
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>{hoveredLabel.title}</div>
             <div style={{ fontSize: 10, color: hoveredLabel.color, display: 'flex', gap: 6 }}>
               <span>{hoveredLabel.chamber}</span>
-              <span style={{ color: 'var(--text-faint)' }}>· {hoveredLabel.deg} links · dbl-click to open</span>
+              <span style={{ color: 'var(--text-faint)' }}>· {hoveredLabel.deg} links · click to bring to Throne</span>
             </div>
           </div>
         )}

@@ -56,6 +56,7 @@ export function ThroneHall() {
   const [edgeTypeFilter, setEdgeTypeFilter] = useState('all'); // all | tension | typed
   const [showLabels, setShowLabels] = useState(false);
   const [showNodes, setShowNodes] = useState(true);
+  const [threadDepth, setThreadDepth] = useState(1);
   const [bridgeOpen, setBridgeOpen] = useState(false);
   const [bridgeA, setBridgeA] = useState('');
   const [bridgeB, setBridgeB] = useState('');
@@ -650,6 +651,7 @@ export function ThroneHall() {
           domainMap={domainMap}
           vaultIndex={vaultIndex}
           selectedId={selectedId}
+          threadDepth={threadDepth}
           onSelectId={setSelectedId}
           onOpenNote={openNote}
           showLabels={showLabels}
@@ -692,9 +694,9 @@ export function ThroneHall() {
 
           {viewDim === '3d' ? (
             <div className="rk-seg rk-hud-panel">
-              <button type="button" onClick={() => setCameraPreset({ mode: 'nave', ts: Date.now() })}>Nave</button>
-              <button type="button" onClick={() => setCameraPreset({ mode: 'top', ts: Date.now() })}>Top</button>
-              <button type="button" onClick={() => setCameraPreset({ mode: 'throne', ts: Date.now() })}>Throne</button>
+              <button type="button" id="btn-cam-sanctum" onClick={() => setCameraPreset({ mode: 'sanctum', ts: Date.now() })}>Sanctum</button>
+              <button type="button" id="btn-cam-cosmos" onClick={() => setCameraPreset({ mode: 'cosmos', ts: Date.now() })}>Cosmos</button>
+              <button type="button" id="btn-cam-throne" onClick={() => setCameraPreset({ mode: 'throne', ts: Date.now() })}>Throne</button>
               <button type="button" className={autoDrift ? 'active' : ''} onClick={() => setAutoDrift((v) => !v)} title="Gentle slow orbital drift">
                 <Orbit size={12} /> Drift
               </button>
@@ -709,6 +711,37 @@ export function ThroneHall() {
               </button>
               <button type="button" className={layoutMode === 'tiers' ? 'active' : ''} onClick={() => setLayoutMode('tiers')}>
                 <Maximize2 size={12} /> Tiers
+              </button>
+            </div>
+          )}
+
+          {viewDim === '3d' && selectedId && (
+            <div className="rk-seg rk-hud-panel" style={{ borderColor: 'var(--border-strong)' }}>
+              <button
+                type="button"
+                id="btn-depth-1"
+                className={threadDepth === 1 ? 'active' : ''}
+                title="Bring direct 1-hop links through the Throne"
+                onClick={() => setThreadDepth(1)}
+              >
+                1-Hop
+              </button>
+              <button
+                type="button"
+                id="btn-depth-2"
+                className={threadDepth === 2 ? 'active' : ''}
+                title="Bring extended 2-hop relationship thread through the Throne"
+                onClick={() => setThreadDepth(2)}
+              >
+                2-Hop
+              </button>
+              <button
+                type="button"
+                id="btn-return-cosmos"
+                title="Return active thread back to outer-space sectors"
+                onClick={() => setSelectedId(null)}
+              >
+                Return
               </button>
             </div>
           )}
