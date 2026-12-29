@@ -33,6 +33,7 @@ export function stem(word) {
   if (w.length <= 3) return w;
   if (w.endsWith('ization')) return w.slice(0, -5) + 'e';
   if (w.endsWith('ational')) return w.slice(0, -5) + 'e';
+  if (w.endsWith('tional') && w.length > 7) return w.slice(0, -2).slice(0, -3) + 't';
   if (w.endsWith('fulness')) return w.slice(0, -4);
   if (w.endsWith('ousness')) return w.slice(0, -4);
   if (w.endsWith('iveness')) return w.slice(0, -4);

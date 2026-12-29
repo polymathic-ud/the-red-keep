@@ -209,6 +209,10 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
         { role: 'user', content: userPrompt },
       ],
     };
+    if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
+      payload.reasoning_effort = 'low';
+      payload.max_tokens = Math.max(maxTokens, 260);
+    }
 
     let res = await fetch(endpoint, {
       method: 'POST',
@@ -217,9 +221,10 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
       body: JSON.stringify(payload),
     });
 
-    // Some OpenRouter :free models reject response_format: json_object — retry once without it
+    // Some OpenRouter :free models or reasoning endpoints reject response_format / reasoning_effort — retry cleanly
     if (res.status === 400) {
       delete payload.response_format;
+      delete payload.reasoning_effort;
       res = await fetch(endpoint, {
         method: 'POST',
         signal: controller.signal,
@@ -373,7 +378,7 @@ export async function testAIConnection(config) {
       config,
       systemPrompt: 'Return ONLY {"ok":true}',
       userPrompt: 'ping',
-      maxTokens: 20,
+      maxTokens: 120,
       timeoutMs: 8000,
     });
     return { ok: Boolean(parsed), latencyMs, error: parsed ? '' : 'Invalid JSON reply' };

@@ -678,7 +678,9 @@ export function extractKeyphrases(doc, maxCount = 5, blocklist = []) {
           const w2 = tokens[i + 1];
           if (!blocked.has(w2) && w2.length >= 3 && w2.length <= 20 && w1 !== w2) {
             const bg = `${w1}-${w2}`;
-            phraseScores.set(bg, (phraseScores.get(bg) || 0) + multiplier * 1.9);
+            if (!blocked.has(bg)) {
+              phraseScores.set(bg, (phraseScores.get(bg) || 0) + multiplier * 1.9);
+            }
           }
         }
       }
@@ -691,7 +693,7 @@ export function extractKeyphrases(doc, maxCount = 5, blocklist = []) {
 
   // Filter out weak one-off body words that didn't appear in title/headings or repeat strongly
   const candidates = Array.from(phraseScores.entries())
-    .filter(([, score]) => score >= 2.2)
+    .filter(([phrase, score]) => score >= 2.2 && !blocked.has(sanitizeTag(phrase)))
     .sort((a, b) => b[1] - a[1]);
 
   const picked = [];
@@ -722,6 +724,7 @@ export function extractKeyphrases(doc, maxCount = 5, blocklist = []) {
  */
 export function proposeSmartNewTags(doc, existingNotes = [], maxNewTags = 2, blocklist = []) {
   if (!maxNewTags || maxNewTags <= 0) return [];
+  const blockSet = new Set((blocklist || []).map((b) => sanitizeTag(b)).filter(Boolean));
   const existingTags = new Set();
   const existingStems = new Set();
   for (const n of existingNotes) {
@@ -738,7 +741,7 @@ export function proposeSmartNewTags(doc, existingNotes = [], maxNewTags = 2, blo
   const approved = [];
   for (const cand of candidates) {
     if (!cand || cand.length < 4 || cand.length > 32) continue;
-    if (existingTags.has(cand) || onDoc.has(cand)) continue;
+    if (blockSet.has(cand) || existingTags.has(cand) || onDoc.has(cand)) continue;
     const cStem = cand.split('-').map((p) => stem(p)).join('-');
     if (existingStems.has(cStem)) continue;
     // Avoid near-duplicate single word when existing tag already covers that exact stem
