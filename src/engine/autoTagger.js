@@ -1,3 +1,4 @@
+import { stem } from './cognitive';
 import { sanitizeTag } from './wikilinkParser';
 
 const AUTOTAG_STORAGE_KEY = 'rk_autotag_config';
@@ -6,32 +7,16 @@ export const DEFAULT_AUTOTAG_CONFIG = {
   enabled: true,
   maxTags: 5,
   minScore: 0.16,
+  allowNewTags: true,
+  maxNewTags: 2,
+  blocklist: [],
 };
 
 // Generic format/system tags that should never be blindly propagated by content matching
 const IGNORED_AUTO_TAGS = new Set([
-  'pdf',
-  'source',
-  'document',
-  'docx',
-  'doc',
-  'csv',
-  'tsv',
-  'html',
-  'image',
-  'audio',
-  'media',
-  'imported',
-  'import',
-  'daily',
-  'chronicle',
-  'oracle',
-  'synthesis',
-  'note',
-  'notes',
-  'whisper',
-  'draft',
-  'untitled',
+  'pdf', 'source', 'document', 'docx', 'doc', 'csv', 'tsv', 'html', 'image',
+  'audio', 'media', 'imported', 'import', 'daily', 'chronicle', 'oracle',
+  'synthesis', 'note', 'notes', 'whisper', 'draft', 'untitled',
 ]);
 
 const STOPWORDS = new Set([
@@ -56,6 +41,11 @@ export function loadAutoTagConfig() {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_AUTOTAG_CONFIG.enabled,
       maxTags: Math.max(1, Math.min(10, Number(parsed.maxTags) || DEFAULT_AUTOTAG_CONFIG.maxTags)),
       minScore: Math.max(0.08, Math.min(0.6, Number(parsed.minScore) || DEFAULT_AUTOTAG_CONFIG.minScore)),
+      allowNewTags: typeof parsed.allowNewTags === 'boolean' ? parsed.allowNewTags : DEFAULT_AUTOTAG_CONFIG.allowNewTags,
+      maxNewTags: Math.max(0, Math.min(4, Number(parsed.maxNewTags ?? DEFAULT_AUTOTAG_CONFIG.maxNewTags))),
+      blocklist: Array.isArray(parsed.blocklist)
+        ? parsed.blocklist.map((b) => sanitizeTag(b)).filter(Boolean)
+        : [],
     };
   } catch {
     return { ...DEFAULT_AUTOTAG_CONFIG };
@@ -67,6 +57,11 @@ export function saveAutoTagConfig(cfg) {
     enabled: Boolean(cfg.enabled),
     maxTags: Math.max(1, Math.min(10, Number(cfg.maxTags) || DEFAULT_AUTOTAG_CONFIG.maxTags)),
     minScore: Math.max(0.08, Math.min(0.6, Number(cfg.minScore) || DEFAULT_AUTOTAG_CONFIG.minScore)),
+    allowNewTags: typeof cfg.allowNewTags === 'boolean' ? cfg.allowNewTags : DEFAULT_AUTOTAG_CONFIG.allowNewTags,
+    maxNewTags: Math.max(0, Math.min(4, Number(cfg.maxNewTags ?? DEFAULT_AUTOTAG_CONFIG.maxNewTags))),
+    blocklist: Array.isArray(cfg.blocklist)
+      ? Array.from(new Set(cfg.blocklist.map((b) => sanitizeTag(b)).filter(Boolean)))
+      : [],
   };
   try {
     localStorage.setItem(AUTOTAG_STORAGE_KEY, JSON.stringify(next));
@@ -81,7 +76,8 @@ function tokenize(text) {
     .toLowerCase()
     .replace(/[`*_#[\]()|{}.,;:!?"'“”‘’/\\—–-]+/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !/^\d+$/.test(w));
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !/^\d+$/.test(w))
+    .map((w) => stem(w));
 }
 
 function buildTermFreq(tokens) {

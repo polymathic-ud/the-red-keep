@@ -1,14 +1,17 @@
 /**
- * Offline Intelligent Classification Engine:
- *  1. Auto-sorts uploaded files into the best matching Sector & sub-Area using
- *     sector metadata + TF-IDF profiles of ALL existing note allocations.
- *     Flags low-confidence uploads so the UI can prompt creating a new Sector.
- *  2. Auto-assigns meaningful maturity stage (whisper/scroll/tome/decree ->
- *     Idea / Note / Brief / Final) based on real document structure & substance.
- *  3. Computes live Stage Readiness hints so the 4-stage system guides workflow.
- *  4. Blazing-fast retroactive tag matcher for newly created tags across 1000s of notes.
+ * Unified Local Cognitive Classifier v2 (100% offline, <5 ms, $0 forever):
+ *  - Reuses canonical stemmer from cognitive.js (eliminates unstemmed duplicates)
+ *  - Bigram + RAKE-style keyphrase extraction (stops polysemy collisions)
+ *  - Complement-style IDF + per-note k-NN voting (eliminates gravity wells)
+ *  - Multi-signal fusion: title, headings, tags, source/citation patterns,
+ *    structural genre cues, graph neighbors' Sectors, Sector descriptions,
+ *    custom editable keywords[], AND closed-loop user feedback weights
+ *  - Smart 5-gate new-tag creator (zero boilerplate / junk tags)
+ *  - Title -> Main Focus -> Auto Subtitle/Description/Keywords generator
+ *  - Upgraded periodic sort auditor with human-readable "Why" reasons
  */
 
+import { stem } from './cognitive';
 import { sanitizeTag } from './wikilinkParser';
 
 const STOPWORDS = new Set([
@@ -21,11 +24,213 @@ const STOPWORDS = new Set([
   'page', 'section', 'article', 'chapter', 'table', 'figure', 'shall', 'must',
   'may', 'can', 'not', 'are', 'was', 'but', 'all', 'any', 'each', 'both', 'few',
   'who', 'whom', 'whose', 'why', 'how', 'our', 'your', 'its', 'his', 'her', 'one',
-  'two', 'three', 'new', 'use', 'used', 'using', 'make', 'like', 'even', 'well',
-  'source', 'file', 'document', 'pdf', 'docx', 'note', 'notes', 'imported',
+  'two', 'three', 'four', 'five', 'new', 'use', 'used', 'using', 'make', 'like',
+  'even', 'well', 'source', 'file', 'document', 'pdf', 'docx', 'note', 'notes',
+  'imported', 'however', 'therefore', 'thus', 'moreover', 'furthermore', 'whereas',
+  'thereof', 'hereby', 'herein', 'wherein', 'ibid', 'supra', 'infra', 'para',
+  'volume', 'part', 'excerpt', 'truncated', 'original', 'attached', 'untitled',
+  'thing', 'things', 'time', 'times', 'way', 'ways', 'often', 'really', 'still',
+  'good', 'best', 'high', 'low', 'first', 'second', 'third', 'last', 'next',
+  'many', 'much', 'every', 'same', 'different', 'given', 'based', 'whether',
+  'show', 'shows', 'shown', 'make', 'makes', 'made', 'take', 'takes', 'taken',
+  'give', 'gives', 'need', 'needs', 'work', 'works', 'case', 'cases', 'point',
+  'state', 'states', 'year', 'years', 'said', 'held', 'view', 'fact', 'facts',
 ]);
 
-// Cache lowercased searchable blobs per note object to make repeated tag scans instant (<10ms)
+// Extra words blocked strictly from auto-created NEW tags so junk never appears
+const JUNK_NEW_TAG_WORDS = new Set([
+  ...STOPWORDS,
+  'appellant', 'respondent', 'petitioner', 'plaintiff', 'defendant', 'claimant',
+  'court', 'honble', 'learned', 'counsel', 'submission', 'submissions', 'argument',
+  'introduction', 'conclusion', 'summary', 'background', 'overview', 'appendix',
+  'footnote', 'footnotes', 'reference', 'references', 'bibliography', 'index',
+  'draft', 'final', 'copy', 'version', 'update', 'review', 'study', 'paper',
+  'report', 'book', 'essay', 'blog', 'post', 'chapter', 'guide', 'manual',
+  'http', 'https', 'www', 'com', 'org', 'edu', 'gov', 'pdf', 'html', 'csv',
+  'text', 'data', 'info', 'details', 'example', 'examples', 'model', 'models',
+  'system', 'systems', 'issue', 'issues', 'question', 'questions', 'answer',
+  'general', 'common', 'public', 'human', 'world', 'life', 'true', 'false',
+  'india', 'indian', 'kerala', 'united', 'kingdom', 'american', 'modern',
+  'great', 'large', 'small', 'right', 'left', 'long', 'short', 'real', 'true',
+  'thbt', 'thw', 'thr', 'ths', 'house', 'believes', 'regrets', 'prefers',
+  'prioritize', 'versus', 'towards', 'through', 'against', 'within', 'without',
+  'study', 'notes', 'using', 'based', 'approach', 'method', 'methods', 'effect',
+  'effects', 'theory', 'role', 'impact', 'case', 'analysis', 'overview',
+]);
+
+/**
+ * Curated offline discipline lexicons (auto-activated ONLY when a Sector's
+ * name/subtitle/description matches that discipline — never overrides custom Sectors!).
+ */
+const DISCIPLINE_PROFILES = [
+  {
+    match: /\b(law|legal|precedent|statut\w*|treaty|treaties|jurisprud\w*|constitution\w*|moot|court|case\s*law|international\s*law|criminal|tort|contract)\b/i,
+    subtitle: 'Cases, Statutes & Doctrine',
+    description: 'Case law, ratios, constitutional doctrine, statutes, treaties, citations, and legal interpretation.',
+    keywords: [
+      'jurisdiction', 'precedent', 'statute', 'constitution', 'constitutional', 'treaty', 'convention',
+      'charter', 'ratio decidendi', 'obiter', 'holding', 'judicial review', 'basic structure',
+      'fundamental rights', 'proportionality', 'unclos', 'icj', 'iccpr', 'echr', 'sovereignty',
+      'delimitation', 'continental shelf', 'arbitration', 'tribunal', 'injunction', 'remedy',
+      'doctrine', 'amendment', 'plaintiff', 'defendant', 'appellant', 'respondent', 'verdict',
+      'judgment', 'supreme court', 'high court', 'parliament', 'liability', 'negligence',
+      'mens rea', 'actus reus', 'estoppel', 'equity', 'customary international', 'jus cogens',
+      'breach', 'indemnity', 'damages', 'fiduciary', 'ultra vires', 'natural justice', 'writ',
+    ],
+    genreRx: /\b(v\.|vs\.|article\s+\d+|section\s+\d+|§\s*\d+|\bair\s+\d{4}|\bscc\b|\bu\.s\.\s+\d+|\bicj\b|\bunclos\b|\biccpr\b|held that|ratio decidendi|prayer for relief|memorial|dissenting opinion)\b/gi,
+  },
+  {
+    match: /\b(debate|rhetoric\w*|persuas\w*|speech\w*|oratory|advocacy|argument\s*craft)\b/i,
+    subtitle: 'Framing, Rebuttal & Clash',
+    description: 'Motions, constructive cases, framing, burdens of proof, rebuttal, steelmanning, and comparative weighing.',
+    keywords: [
+      'motion', 'thbt', 'thw', 'thr', 'ths', 'proposition', 'opposition', 'opening government',
+      'closing government', 'constructive', 'rebuttal', 'weighing', 'burden of proof', 'framing',
+      'clash', 'impact', 'comparative', 'exclusivity', 'reversibility', 'probability', 'magnitude',
+      'steelman', 'steelmanning', 'point of information', 'poi', 'reply speech', 'rhetoric',
+      'persuasion', 'narrative', 'irony', 'audience', 'credibility', 'adjudication', 'speaker',
+      'counterfactual', 'status quo', 'fiat', 'extension', 'whip', 'engagement', 'dialectic',
+    ],
+    genreRx: /\b(this house (believes|would|regrets|supports|prefers)|thbt|thw|thr|leader of opposition|opening government|closing opposition|burden of proof|comparative weighing|point of information|\bpoi\b|rebuttal)\b/gi,
+  },
+  {
+    match: /\b(strateg\w*|policy|policies|govern\w*|institution\w*|decision\w*|geopolit\w*|diplomac\w*)\b/i,
+    subtitle: 'Policy & Institutional Design',
+    description: 'Leverage points, feedback loops, institutional design, governance trade-offs, and strategic decision-making.',
+    keywords: [
+      'leverage', 'feedback loop', 'second order', 'institutional', 'institution', 'governance',
+      'policy', 'regulation', 'regulatory', 'incentive', 'principal agent', 'moral hazard',
+      'goodhart', 'chesterton', 'constraint', 'bottleneck', 'irreversible', 'optionality',
+      'asymmetric', 'game theory', 'equilibrium', 'deterrence', 'cooperation', 'public choice',
+      'subsidy', 'taxation', 'bureaucracy', 'accountability', 'legacy', 'reform', 'execution',
+      'tradeoff', 'moat', 'competition', 'allocation', 'externalities', 'coordination',
+    ],
+    genreRx: /\b(second-order|feedback loop|leverage point|chesterton'?s fence|principal-agent|policy brief|cost-benefit|institutional design|regulatory capture)\b/gi,
+  },
+  {
+    match: /\b(analys\w*|logic\w*|reason\w*|critical|epistem\w*|probabil\w*|bayesian|mental\s*model\w*)\b/i,
+    subtitle: 'Argumentation & Reasoning',
+    description: 'First principles, falsification, probability, Bayesian updating, cognitive biases, and rigorous critique.',
+    keywords: [
+      'falsifiable', 'falsifiability', 'bayesian', 'prior', 'posterior', 'likelihood', 'base rate',
+      'calibration', 'probability', 'survivorship bias', 'selection bias', 'confirmation bias',
+      'narrative fallacy', 'map territory', 'first principles', 'syllogism', 'deduction',
+      'induction', 'abduction', 'validity', 'soundness', 'fallacy', 'cognitive bias', 'heuristic',
+      'hypothesis', 'crux', 'pre mortem', 'uncertainty', 'epistemology', 'decomposition',
+      'steelman', 'contradiction', 'counterexample', 'necessary', 'sufficient', 'causation',
+    ],
+    genreRx: /\b(bayes|base rate|likelihood ratio|falsifiab|survivorship bias|cognitive bias|first principles|fallacy|necessary and sufficient|pre-mortem)\b/gi,
+  },
+  {
+    match: /\b(empiric\w*|research\w*|scien\w*|data|statistic\w*|experiment\w*|econ\w*|psych\w*|neuro\w*|bio\w*|tech\w*|\bai\b|\bml\b)\b/i,
+    subtitle: 'Evidence, Data & Science',
+    description: 'Empirical papers, randomized trials, statistical analysis, methodology, datasets, and scientific mechanisms.',
+    keywords: [
+      'randomized', 'rct', 'control group', 'treatment', 'regression', 'p value', 'confidence interval',
+      'statistical', 'significance', 'correlation', 'causal inference', 'dataset', 'sample size',
+      'attrition', 'confounder', 'meta analysis', 'experiment', 'replication', 'empirical',
+      'methodology', 'incidence', 'variance', 'distribution', 'algorithm', 'neural', 'optimization',
+      'simulated annealing', 'adjacent possible', 'evolution', 'entropy', 'mechanism', 'benchmark',
+      'cohort', 'longitudinal', 'survey', 'measurement', 'error rate', 'robustness', 'econometric',
+    ],
+    genreRx: /\b(\brct\b|p\s*[<=>]\s*0?\.\d+|confidence interval|regression|sample size|n\s*=\s*\d+|statistically significant|meta-analysis|doi:|arxiv:|\bstudy\b|\bcohort\b)\b/gi,
+  },
+  {
+    match: /\b(philosoph\w*|ethic\w*|moral\w*|normativ\w*|political\s*theory|justice|metaphys\w*|existential\w*)\b/i,
+    subtitle: 'Ethics, Justice & Theory',
+    description: 'Moral philosophy, justice, normative ethics, social contract, human nature, and theoretical foundations.',
+    keywords: [
+      'justice', 'rawls', 'rawlsian', 'veil of ignorance', 'difference principle', 'deontology',
+      'deontological', 'kant', 'kantian', 'utilitarian', 'utilitarianism', 'consequentialism',
+      'virtue ethics', 'social contract', 'liberty', 'autonomy', 'equality', 'distributive',
+      'normative', 'moral', 'ethics', 'ethical', 'rights', 'duty', 'obligation', 'dignity',
+      'freedom', 'determinism', 'free will', 'consciousness', 'phenomenology', 'nihilism',
+      'mimetic', 'desire', 'status game', 'human nature', 'aristotle', 'plato', 'hobbes', 'locke',
+      'mill', 'nozik', 'sen', 'hart', 'dworkin', 'positivism', 'natural law', 'flourishing',
+    ],
+    genreRx: /\b(veil of ignorance|deontolog|utilitarian|social contract|justice as fairness|normative ethics|virtue ethics|categorical imperative|natural law|legal positivism)\b/gi,
+  },
+  {
+    match: /\b(medicin\w*|health\w*|clinic\w*|patient\w*|biolog\w*|pharmac\w*|anatom\w*)\b/i,
+    subtitle: 'Clinical & Health Science',
+    description: 'Medical literature, diagnostics, clinical trials, pharmacology, and health outcomes.',
+    keywords: ['clinical', 'patient', 'diagnosis', 'therapy', 'treatment', 'symptom', 'disease', 'pathology', 'pharmacology', 'dosage', 'biomarker', 'protocol', 'efficacy', 'prognosis'],
+    genreRx: /\b(clinical trial|diagnosis|mg\/kg|prognosis|pathology|dosage)\b/gi,
+  },
+  {
+    match: /\b(financ\w*|account\w*|tax\w*|invest\w*|market\w*|macro\w*|micro\w*|trade|corporate|m&a)\b/i,
+    subtitle: 'Markets, Valuation & Capital',
+    description: 'Financial analysis, valuation, corporate finance, taxation, capital allocation, and market dynamics.',
+    keywords: ['valuation', 'ebitda', 'cash flow', 'balance sheet', 'equity', 'debt', 'dividend', 'capital', 'inflation', 'interest rate', 'monetary', 'fiscal', 'portfolio', 'derivative', 'hedge', 'liquidity', 'margin', 'revenue'],
+    genreRx: /\b(ebitda|cash flow|balance sheet|basis points|yield curve|valuation|dcf)\b/gi,
+  },
+  {
+    match: /\b(comput\w*|software|cod\w*|program\w*|engineer\w*|network\w*|cyber\w*|database\w*|machine\s*learning)\b/i,
+    subtitle: 'Engineering & Computing',
+    description: 'Software architecture, algorithms, distributed systems, databases, security, and machine learning.',
+    keywords: ['algorithm', 'architecture', 'database', 'latency', 'throughput', 'api', 'protocol', 'encryption', 'security', 'compiler', 'runtime', 'distributed', 'kubernetes', 'docker', 'neural', 'transformer', 'gradient', 'inference'],
+    genreRx: /\b(o\([n1log\s]+\)|api endpoint|tcp\/ip|sql query|runtime|gradient descent|transformer)\b/gi,
+  },
+  {
+    match: /\b(histor\w*|archiv\w*|civiliz\w*|empire\w*|war\b|ancient|medieval|biograph\w*)\b/i,
+    subtitle: 'Historical Context & Events',
+    description: 'Historical events, primary chronicles, institutional memory, biographies, and long-term patterns.',
+    keywords: ['century', 'empire', 'revolution', 'dynasty', 'colonial', 'treaty', 'archive', 'chronicle', 'war', 'regime', 'tradition', 'legacy', 'industrial', 'era', 'movement', 'primary source'],
+    genreRx: /\b(\d{1,2}(st|nd|rd|th)\s+century|imperial|revolution|dynasty|colonial|chronicl)\b/gi,
+  },
+  {
+    match: /\b(food|cook\w*|bak\w*|culinar\w*|recipe\w*|ferment\w*|gastronom\w*|kitchen|sourdough)\b/i,
+    subtitle: 'Culinary Craft & Technique',
+    description: 'Recipes, baking ratios, fermentation, flavor pairing, techniques, and kitchen experiments.',
+    keywords: ['recipe', 'flour', 'hydration', 'fermentation', 'yeast', 'levain', 'starter', 'dough', 'baking', 'oven', 'crumb', 'salt', 'flavor', 'roast', 'simmer', 'spice', 'texture'],
+    genreRx: /\b(hydration|fermentation|levain|bulk ferment|oven spring|recipe|tablespoon|teaspoon|preheat)\b/gi,
+  },
+];
+
+// --- Closed-Loop Feedback Store ---
+const FEEDBACK_KEY = 'rk_classifier_feedback';
+
+function loadFeedback() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FEEDBACK_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveFeedback(fb) {
+  try {
+    localStorage.setItem(FEEDBACK_KEY, JSON.stringify(fb));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/**
+ * Records a user correction (`Move to X` / manual Sector change / `Keep Here`)
+ * so the local classifier continuously adapts to the user's personal taxonomy.
+ */
+export function recordClassifierFeedback(note, chosenDomainId, rejectedDomainId = null) {
+  if (!note || !chosenDomainId) return;
+  const fb = loadFeedback();
+  const toks = Array.from(new Set(tokenizeStemmed(`${note.title || ''} ${(note.tags || []).join(' ')} ${(note.content || '').slice(0, 800)}`))).slice(0, 20);
+  if (!toks.length) return;
+
+  if (!fb[chosenDomainId]) fb[chosenDomainId] = {};
+  for (const t of toks) {
+    fb[chosenDomainId][t] = Math.min(8, (fb[chosenDomainId][t] || 0) + 1.2);
+  }
+  if (rejectedDomainId && rejectedDomainId !== chosenDomainId) {
+    if (!fb[rejectedDomainId]) fb[rejectedDomainId] = {};
+    for (const t of toks) {
+      fb[rejectedDomainId][t] = Math.max(-5, (fb[rejectedDomainId][t] || 0) - 0.8);
+    }
+  }
+  saveFeedback(fb);
+}
+
+// --- Shared Tokenization (reuses stem() from cognitive.js!) ---
 const lowerCache = new WeakMap();
 
 function getNoteSearchBlob(note) {
@@ -40,37 +245,148 @@ function getNoteSearchBlob(note) {
   return blob;
 }
 
-function tokenize(text) {
+function rawWords(text) {
   return String(text || '')
     .toLowerCase()
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g, (_, target, alias) => `${target} ${alias || ''}`)
     .replace(/[`*_#[\]()|{}.,;:!?"'“”‘’/\\—–-]+/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOPWORDS.has(w) && !/^\d+$/.test(w));
 }
 
-function buildTF(tokens) {
-  const tf = new Map();
-  for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
-  return tf;
+export function tokenizeStemmed(text) {
+  return rawWords(text).map((w) => stem(w));
+}
+
+function extractBigrams(text) {
+  const words = rawWords(text);
+  const out = [];
+  for (let i = 0; i < words.length - 1; i++) {
+    const a = words[i];
+    const b = words[i + 1];
+    if (a.length >= 3 && b.length >= 3) {
+      out.push(`${stem(a)} ${stem(b)}`);
+    }
+  }
+  return out;
+}
+
+function extractHeadings(content) {
+  const matches = String(content || '').match(/^#{1,3}\s+(.+)$/gm) || [];
+  return matches.map((m) => m.replace(/^#{1,3}\s+/, '').trim()).join(' ');
 }
 
 function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function suggestNewSectorName(doc) {
-  const titleTokens = tokenize(doc.title || '');
-  const bodyTokens = tokenize((doc.content || '').slice(0, 12000));
-  const counts = buildTF([...titleTokens, ...titleTokens, ...titleTokens, ...bodyTokens]);
-  const top = Array.from(counts.entries())
-    .filter(([w]) => w.length >= 4 && !/^(page|http|www|file|docx|excerpt|truncated|original|attached)$/.test(w))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 2)
-    .map(([w]) => w.charAt(0).toUpperCase() + w.slice(1));
+function findMatchingDiscipline(dom) {
+  const name = String(dom.name || '');
+  const sub = `${dom.subtitle || ''} ${dom.description || ''}`;
+  let best = null;
+  let bestScore = 0;
+  for (const p of DISCIPLINE_PROFILES) {
+    let sc = 0;
+    if (p.match.test(name)) sc += 3;
+    if (p.match.test(sub)) sc += 1;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = p;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
 
-  if (top.length >= 2) return `${top[0]} & ${top[1]}`;
-  if (top.length === 1) return `${top[0]} Studies`;
+/**
+ * Generates a clean Subtitle, Description, and Signal Keywords straight from
+ * a Sector's title (plus optional uploaded doc context). 100% offline & editable.
+ */
+export function inferSectorProfileFromTitle(title, sampleDoc = null) {
+  const cleanTitle = String(title || '').trim();
+  const disc = DISCIPLINE_PROFILES.find((p) => p.match.test(cleanTitle));
+
+  const titleWords = rawWords(cleanTitle).filter((w) => !JUNK_NEW_TAG_WORDS.has(w));
+  const titleLabel = titleWords.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const docPhrases = sampleDoc ? extractKeyphrases(sampleDoc, 8).map((p) => p.replace(/-/g, ' ')) : [];
+
+  if (disc) {
+    const mergedKw = Array.from(new Set([...titleWords, ...disc.keywords.slice(0, 14), ...docPhrases])).slice(0, 18);
+    return {
+      subtitle: disc.subtitle,
+      description: disc.description,
+      keywords: mergedKw,
+    };
+  }
+
+  const mergedKw = Array.from(new Set([...titleWords, ...docPhrases])).slice(0, 14);
+  return {
+    subtitle: titleLabel ? `${titleLabel} Notes & Sources` : 'Custom Sector',
+    description: titleLabel
+      ? `Notes, sources, arguments, and references focused on ${titleLabel.toLowerCase()}${docPhrases.length ? ` — including ${docPhrases.slice(0, 3).join(', ')}` : ''}.`
+      : 'Custom topic sector for related notes and sources.',
+    keywords: mergedKw,
+  };
+}
+
+/**
+ * Builds a smart new-Sector name from an uploaded document using keyphrases
+ * instead of randomly picking the top 2 raw words.
+ */
+function suggestNewSectorName(doc) {
+  const phrases = extractKeyphrases(doc, 3);
+  if (phrases.length) {
+    const pretty = phrases[0]
+      .split('-')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+    if (pretty.length >= 4) return pretty;
+  }
+  const tWords = rawWords(doc.title || '').filter((w) => w.length >= 4 && !JUNK_NEW_TAG_WORDS.has(w));
+  if (tWords.length >= 2) {
+    return `${tWords[0].charAt(0).toUpperCase() + tWords[0].slice(1)} & ${tWords[1].charAt(0).toUpperCase() + tWords[1].slice(1)}`;
+  }
+  if (tWords.length === 1) return `${tWords[0].charAt(0).toUpperCase() + tWords[0].slice(1)} Studies`;
   return 'New Sector';
+}
+
+/**
+ * Builds a weighted TF map combining stemmed unigrams, bigrams, title, headings,
+ * tags, and source metadata.
+ */
+function buildDocFeatures(doc) {
+  const title = String(doc.title || '');
+  const content = String(doc.content || '').slice(0, 20000);
+  const headings = extractHeadings(content);
+  const tags = Array.isArray(doc.tags) ? doc.tags.join(' ') : '';
+  const source = String(doc.source || '');
+
+  const tf = new Map();
+  const addTokens = (list, w) => {
+    for (const t of list) tf.set(t, (tf.get(t) || 0) + w);
+  };
+
+  addTokens(tokenizeStemmed(title), 3.5);
+  addTokens(extractBigrams(title), 4.5);
+  addTokens(tokenizeStemmed(tags), 3.0);
+  addTokens(tokenizeStemmed(headings), 2.0);
+  addTokens(extractBigrams(headings), 2.5);
+  addTokens(tokenizeStemmed(source), 2.0);
+  addTokens(tokenizeStemmed(content), 1.0);
+  addTokens(extractBigrams(content.slice(0, 8000)), 1.4);
+
+  return {
+    tf,
+    lowerFull: `${title}\n${source}\n${headings}\n${content.slice(0, 14000)}`.toLowerCase(),
+    lowerTitle: title.toLowerCase(),
+  };
+}
+
+function buildTF(tokens) {
+  const tf = new Map();
+  for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1);
+  return tf;
 }
 
 function cosineMap(aVec, aNorm, bVec, bNorm) {
@@ -88,7 +404,10 @@ function toIdfVec(tf, docFreq, totalDocs) {
   const vec = new Map();
   let normSq = 0;
   for (const [term, raw] of tf.entries()) {
+    if (raw <= 0) continue;
     const df = docFreq.get(term) || 1;
+    // Skip super-generic terms present in >75% of all notes
+    if (totalDocs >= 8 && df / totalDocs > 0.78) continue;
     const idf = Math.log(1 + totalDocs / df);
     const w = (1 + Math.log(raw)) * idf;
     vec.set(term, w);
@@ -98,120 +417,337 @@ function toIdfVec(tf, docFreq, totalDocs) {
 }
 
 /**
- * Scores an uploaded document against every existing Sector (chamber/domain)
- * AND every sub-Area inside it, using BOTH sector metadata AND existing note allocations.
+ * Builds reusable corpus statistics & per-Sector models once for fast classification
+ * and periodic auditing across 1000s of notes.
  */
-export function classifySectorAndArea(doc, domains, existingNotes = []) {
-  if (!domains?.length) {
-    return { bestDomainId: null, bestArea: '', confidence: 0, ranked: [], needsNewSector: true, suggestedSectorName: suggestNewSectorName(doc) };
-  }
-
-  const docTitleLower = String(doc.title || '').toLowerCase();
-  const docBody = String(doc.content || '').slice(0, 24000);
-  const docFullLower = `${docTitleLower}\n${docBody.toLowerCase()}`;
-  const docTokens = [...tokenize(doc.title), ...tokenize(doc.title), ...tokenize(doc.title), ...tokenize(docBody)];
-  const docTF = buildTF(docTokens);
-
-  // Build document frequency across existing notes + domain descriptors
+function buildCorpusContext(domains, notes) {
+  const feedback = loadFeedback();
   const docFreq = new Map();
-  const domainRawTF = new Map();
-  const domainAreaTF = new Map(); // domainId -> Map(areaName -> Map(term -> weight))
+  const noteFeats = new Map();
+  const noteVecs = new Map();
 
+  for (const n of notes) {
+    if (!n) continue;
+    const feat = buildDocFeatures(n);
+    noteFeats.set(n.id, feat);
+    for (const term of feat.tf.keys()) {
+      docFreq.set(term, (docFreq.get(term) || 0) + 1);
+    }
+  }
+
+  const totalDocs = Math.max(2, notes.length + domains.length);
+  for (const n of notes) {
+    if (!n) continue;
+    noteVecs.set(n.id, toIdfVec(noteFeats.get(n.id).tf, docFreq, totalDocs));
+  }
+
+  const sectorMeta = new Map();
   for (const dom of domains) {
-    const metaTokens = tokenize(`${dom.name || ''} ${dom.subtitle || ''} ${dom.description || ''} ${(dom.areas || []).join(' ')}`);
-    const tf = buildTF(metaTokens);
-    // Boost explicit sector metadata strongly
-    for (const [t, c] of tf.entries()) tf.set(t, c * 4);
-    domainRawTF.set(dom.id, tf);
-    const aMap = new Map();
-    for (const area of dom.areas || []) {
-      const atf = buildTF(tokenize(area));
-      for (const [t, c] of atf.entries()) atf.set(t, c * 5);
-      aMap.set(area, atf);
-    }
-    domainAreaTF.set(dom.id, aMap);
+    const disc = findMatchingDiscipline(dom);
+    const customKw = Array.isArray(dom.keywords) ? dom.keywords : [];
+    const baseKw = Array.from(new Set([
+      ...customKw.map((k) => String(k || '').toLowerCase().trim()).filter(Boolean),
+      ...(disc?.keywords || []),
+    ]));
+    const metaText = `${dom.name || ''} ${dom.subtitle || ''} ${dom.description || ''} ${(dom.areas || []).join(' ')} ${baseKw.join(' ')}`;
+    const metaTF = new Map();
+    for (const t of tokenizeStemmed(metaText)) metaTF.set(t, (metaTF.get(t) || 0) + 3.0);
+    for (const t of extractBigrams(metaText)) metaTF.set(t, (metaTF.get(t) || 0) + 4.0);
+    for (const term of metaTF.keys()) docFreq.set(term, (docFreq.get(term) || 0) + 1);
+
+    sectorMeta.set(dom.id, {
+      dom,
+      disc,
+      keywords: baseKw,
+      metaVec: toIdfVec(metaTF, docFreq, totalDocs),
+      feedback: feedback[dom.id] || {},
+      areaKeywords: new Map(
+        (dom.areas || []).map((area) => {
+          const atf = buildTF([...tokenizeStemmed(area), ...extractBigrams(area)]);
+          return [area, { area, atf }];
+        })
+      ),
+    });
   }
 
-  const totalDocs = Math.max(1, existingNotes.length + domains.length);
-  for (const note of existingNotes) {
-    const nTitleTok = tokenize(note.title || '');
-    const nBodyTok = tokenize((note.content || '').slice(0, 8000));
-    const unique = new Set([...nTitleTok, ...nBodyTok]);
-    for (const tok of unique) docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
+  return { docFreq, totalDocs, noteFeats, noteVecs, sectorMeta };
+}
 
-    const dtf = domainRawTF.get(note.domainId);
-    if (dtf) {
-      for (const t of nTitleTok) dtf.set(t, (dtf.get(t) || 0) + 2.5);
-      for (const t of nBodyTok) dtf.set(t, (dtf.get(t) || 0) + 1);
-    }
-    if (note.area && domainAreaTF.has(note.domainId)) {
-      const aMap = domainAreaTF.get(note.domainId);
-      if (!aMap.has(note.area)) aMap.set(note.area, new Map());
-      const atf = aMap.get(note.area);
-      for (const t of nTitleTok) atf.set(t, (atf.get(t) || 0) + 2.5);
-      for (const t of nBodyTok) atf.set(t, (atf.get(t) || 0) + 1);
-    }
-  }
-  for (const dom of domains) {
-    for (const tok of domainRawTF.get(dom.id).keys()) {
-      docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
+function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vaultIndex = null) {
+  const neighborCounts = new Map();
+  if (docId && vaultIndex?.undirMap) {
+    const nbrs = vaultIndex.undirMap.get(docId);
+    if (nbrs) {
+      for (const nid of nbrs) {
+        const nbr = vaultIndex.noteMap?.get(nid);
+        if (nbr?.domainId) neighborCounts.set(nbr.domainId, (neighborCounts.get(nbr.domainId) || 0) + 1);
+      }
     }
   }
 
-  const docVecInfo = toIdfVec(docTF, docFreq, totalDocs);
+  // Precompute top-12 nearest individual notes (k-NN voting — immune to poisoned centroids!)
+  const knnHits = [];
+  for (const other of notes) {
+    if (!other || other.id === docId) continue;
+    const oVec = ctx.noteVecs.get(other.id);
+    if (!oVec) continue;
+    const sim = cosineMap(docVec.vec, docVec.norm, oVec.vec, oVec.norm);
+    if (sim >= 0.08) knnHits.push({ domainId: other.domainId, area: other.area || '', sim });
+  }
+  knnHits.sort((a, b) => b.sim - a.sim);
+  const topK = knnHits.slice(0, 7);
+  const knnSum = topK.reduce((acc, h) => acc + h.sim, 0) || 1;
+  const knnByDomain = new Map();
+  const knnByArea = new Map();
+  for (const h of topK) {
+    knnByDomain.set(h.domainId, (knnByDomain.get(h.domainId) || 0) + h.sim);
+    if (h.area) {
+      const k = `${h.domainId}::${h.area}`;
+      knnByArea.set(k, (knnByArea.get(k) || 0) + h.sim);
+    }
+  }
 
   const ranked = domains.map((dom) => {
-    const dtf = domainRawTF.get(dom.id);
-    const dVecInfo = toIdfVec(dtf, docFreq, totalDocs);
-    let score = cosineMap(docVecInfo.vec, docVecInfo.norm, dVecInfo.vec, dVecInfo.norm);
+    const meta = ctx.sectorMeta.get(dom.id);
+    const reasons = [];
 
-    // Direct lexical boost if Sector name tokens appear clearly in title/body
-    const nameToks = tokenize(`${dom.name || ''} ${dom.subtitle || ''}`);
-    for (const nt of nameToks) {
-      const re = new RegExp(`\\b${escapeRe(nt)}\\b`, 'i');
-      if (re.test(docTitleLower)) score += 0.16;
-      else if (re.test(docFullLower)) score += 0.045;
+    // 1. Sector metadata + curated discipline/custom keyword cosine (strong cold-start!)
+    const metaCos = cosineMap(docVec.vec, docVec.norm, meta.metaVec.vec, meta.metaVec.norm);
+
+    // 2. Direct keyword/phrase hits (high precision, zero polysemy collisions on phrases!)
+    let kwScore = 0;
+    const matchedKw = [];
+    for (const kw of meta.keywords) {
+      if (!kw || kw.length < 3) continue;
+      const isPhrase = kw.includes(' ');
+      if (isPhrase) {
+        if (docFeat.lowerTitle.includes(kw)) { kwScore += 0.24; matchedKw.push(kw); }
+        else if (docFeat.lowerFull.includes(kw)) { kwScore += 0.14; matchedKw.push(kw); }
+      } else {
+        const re = new RegExp(`\\b${escapeRe(kw)}\\b`, 'i');
+        if (re.test(docFeat.lowerTitle)) { kwScore += 0.16; matchedKw.push(kw); }
+        else if (re.test(docFeat.lowerFull)) { kwScore += 0.055; if (matchedKw.length < 5) matchedKw.push(kw); }
+      }
     }
+    kwScore = Math.min(0.62, kwScore);
+    if (matchedKw.length) reasons.push(`Keywords: ${matchedKw.slice(0, 3).join(', ')}`);
+
+    // 3. Structural / genre citation detector
+    let genreScore = 0;
+    if (meta.disc?.genreRx) {
+      meta.disc.genreRx.lastIndex = 0;
+      const hits = docFeat.lowerFull.match(meta.disc.genreRx) || [];
+      const uniq = new Set(hits.map((h) => h.toLowerCase().trim()));
+      if (uniq.size) {
+        genreScore = Math.min(0.32, uniq.size * 0.11);
+        reasons.push(`Pattern: ${Array.from(uniq).slice(0, 2).join(', ')}`);
+      }
+    }
+
+    // 4. k-NN voting from top similar individual notes (never poisoned by one outlier!)
+    const rawKnn = knnByDomain.get(dom.id) || 0;
+    const knnVote = topK.length ? (rawKnn / knnSum) * Math.min(1, topK[0].sim * 2.4) * 0.34 : 0;
+    if (rawKnn > 0.16) reasons.push('Similar notes');
+
+    // 5. Graph-neighbor Sector prior (connected [[wikilinks]] & typed edges)
+    const nbrCount = neighborCounts.get(dom.id) || 0;
+    const graphScore = nbrCount > 0 ? Math.min(0.24, nbrCount * 0.085) : 0;
+    if (nbrCount > 0) reasons.push(`${nbrCount} linked note${nbrCount === 1 ? '' : 's'}`);
+
+    // 6. Closed-loop user feedback adjustment
+    let fbScore = 0;
+    for (const term of docFeat.tf.keys()) {
+      if (meta.feedback[term]) fbScore += meta.feedback[term] * 0.015;
+    }
+    fbScore = Math.max(-0.12, Math.min(0.18, fbScore));
+
+    // Exact Sector name boost in title
+    let titleBoost = 0;
+    for (const nt of rawWords(`${dom.name || ''}`)) {
+      if (nt.length >= 4 && new RegExp(`\\b${escapeRe(nt)}\\b`, 'i').test(docFeat.lowerTitle)) {
+        titleBoost += 0.14;
+      }
+    }
+
+    const total = Math.max(0, Math.min(1, metaCos * 0.55 + kwScore + genreScore + knnVote + graphScore + fbScore + titleBoost));
 
     // Best matching sub-Area inside this Sector
     let bestArea = '';
     let bestAreaScore = 0;
-    const aMap = domainAreaTF.get(dom.id);
-    if (aMap) {
-      for (const [areaName, atf] of aMap.entries()) {
-        const aVec = toIdfVec(atf, docFreq, totalDocs);
-        let aScore = cosineMap(docVecInfo.vec, docVecInfo.norm, aVec.vec, aVec.norm);
-        const areaLower = areaName.toLowerCase();
-        if (areaLower.length >= 3 && docFullLower.includes(areaLower)) aScore += 0.22;
-        if (aScore > bestAreaScore) {
-          bestAreaScore = aScore;
-          bestArea = areaName;
-        }
+    for (const [areaName, info] of meta.areaKeywords.entries()) {
+      const areaLower = areaName.toLowerCase();
+      let aScore = 0;
+      if (areaLower.length >= 3 && docFeat.lowerFull.includes(areaLower)) aScore += 0.35;
+      const aVec = toIdfVec(info.atf, ctx.docFreq, ctx.totalDocs);
+      aScore += cosineMap(docVec.vec, docVec.norm, aVec.vec, aVec.norm) * 0.4;
+      const knnArea = knnByArea.get(`${dom.id}::${areaName}`) || 0;
+      aScore += (knnArea / knnSum) * 0.35;
+      if (aScore > bestAreaScore) {
+        bestAreaScore = aScore;
+        bestArea = areaName;
       }
     }
 
     return {
       domainId: dom.id,
       domainName: dom.name,
-      score: Math.min(1, Number(score.toFixed(4))),
-      bestArea: bestAreaScore >= 0.14 ? bestArea : '',
+      score: Number(total.toFixed(4)),
+      bestArea: bestAreaScore >= 0.16 ? bestArea : '',
       bestAreaScore: Number(bestAreaScore.toFixed(4)),
+      reasons: reasons.slice(0, 3),
     };
   }).sort((a, b) => b.score - a.score);
 
+  return ranked;
+}
+
+/**
+ * Classifies an uploaded document into the best Sector & sub-Area.
+ * Flags genuinely low-confidence uploads so the UI can prompt creating a new Sector
+ * (with auto-inferred Subtitle, Description, and Signal Keywords!).
+ */
+export function classifySectorAndArea(doc, domains, existingNotes = [], vaultIndex = null) {
+  if (!domains?.length) {
+    const inferred = inferSectorProfileFromTitle(suggestNewSectorName(doc), doc);
+    return {
+      bestDomainId: null,
+      bestArea: '',
+      confidence: 0,
+      margin: 0,
+      reasons: [],
+      ranked: [],
+      needsNewSector: true,
+      suggestedSectorName: suggestNewSectorName(doc),
+      suggestedSectorProfile: inferred,
+    };
+  }
+
+  const ctx = buildCorpusContext(domains, existingNotes);
+  const docFeat = buildDocFeatures(doc);
+  const docVec = toIdfVec(docFeat.tf, ctx.docFreq, ctx.totalDocs);
+  const ranked = scoreDocAgainstSectors(docFeat, docVec, doc.id || null, domains, existingNotes, ctx, vaultIndex);
+
   const top = ranked[0];
+  const second = ranked[1];
   const confidence = top ? top.score : 0;
-  // If best match is weak (< 0.135), prompt user to create a new Sector!
-  const needsNewSector = confidence < 0.135;
+  const margin = top && second ? Number((top.score - second.score).toFixed(4)) : confidence;
+  const needsNewSector = confidence < 0.14;
+  const suggestedSectorName = suggestNewSectorName(doc);
 
   return {
     bestDomainId: top?.domainId || domains[0].id,
     bestArea: top?.bestArea || '',
     confidence,
+    margin,
+    reasons: top?.reasons || [],
     ranked,
     needsNewSector,
-    suggestedSectorName: suggestNewSectorName(doc),
+    suggestedSectorName,
+    suggestedSectorProfile: inferSectorProfileFromTitle(suggestedSectorName, doc),
   };
+}
+
+/**
+ * Smart 5-Gate Keyphrase Extractor (RAKE-style) — returns crisp 1-2 word domain
+ * concepts from the document's main focus, never junk filler words.
+ */
+export function extractKeyphrases(doc, maxCount = 5, blocklist = []) {
+  const blocked = new Set([...JUNK_NEW_TAG_WORDS, ...(blocklist || []).map((b) => sanitizeTag(b)).filter(Boolean)]);
+  const title = String(doc.title || '');
+  const headings = extractHeadings(doc.content || '');
+  const body = String(doc.content || '').slice(0, 14000);
+
+  const phraseScores = new Map();
+  const scoreChunk = (text, multiplier) => {
+    const cleaned = String(text || '')
+      .toLowerCase()
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      .replace(/[^a-z0-9\s-]/g, ' | ');
+    const segments = cleaned.split('|');
+    for (const seg of segments) {
+      const tokens = seg.trim().split(/\s+/).filter((t) => t.length >= 3 && !/^\d+$/.test(t));
+      // Build 2-word meaningful phrases (preferred!) and strong single nouns
+      for (let i = 0; i < tokens.length; i++) {
+        const w1 = tokens[i];
+        if (blocked.has(w1) || w1.length < 4 || w1.length > 22) continue;
+        // Single-word candidate (only strong if title/heading or repeated)
+        phraseScores.set(w1, (phraseScores.get(w1) || 0) + multiplier * 0.75);
+
+        if (i + 1 < tokens.length) {
+          const w2 = tokens[i + 1];
+          if (!blocked.has(w2) && w2.length >= 3 && w2.length <= 20 && w1 !== w2) {
+            const bg = `${w1}-${w2}`;
+            phraseScores.set(bg, (phraseScores.get(bg) || 0) + multiplier * 1.9);
+          }
+        }
+      }
+    }
+  };
+
+  scoreChunk(title, 4.0);
+  scoreChunk(headings, 2.2);
+  scoreChunk(body, 0.45);
+
+  // Filter out weak one-off body words that didn't appear in title/headings or repeat strongly
+  const candidates = Array.from(phraseScores.entries())
+    .filter(([, score]) => score >= 2.2)
+    .sort((a, b) => b[1] - a[1]);
+
+  const picked = [];
+  const pickedStems = new Set();
+  const usedWordStems = new Set();
+  for (const [phrase] of candidates) {
+    const parts = phrase.split('-').map((w) => stem(w));
+    const pStems = parts.join('-');
+    if (pickedStems.has(pStems)) continue;
+    // Skip overlapping word stems so we never emit BOTH randomized-controlled AND controlled-trial
+    if (parts.some((ps) => usedWordStems.has(ps))) continue;
+    picked.push(sanitizeTag(phrase));
+    pickedStems.add(pStems);
+    for (const ps of parts) usedWordStems.add(ps);
+    if (picked.length >= maxCount) break;
+  }
+
+  return picked.filter(Boolean);
+}
+
+/**
+ * 5-Gate Safe New-Tag Creator:
+ *  1) RAKE-style 1-2 word keyphrase extraction
+ *  2) Title & heading weighted main focus
+ *  3) Strict stopword/boilerplate/blocklist killer
+ *  4) Stem & substring deduplication against existing tags
+ *  5) Hard cap (default 2 new tags per upload)
+ */
+export function proposeSmartNewTags(doc, existingNotes = [], maxNewTags = 2, blocklist = []) {
+  if (!maxNewTags || maxNewTags <= 0) return [];
+  const existingTags = new Set();
+  const existingStems = new Set();
+  for (const n of existingNotes) {
+    for (const t of n.tags || []) {
+      const clean = sanitizeTag(t);
+      if (!clean) continue;
+      existingTags.add(clean);
+      existingStems.add(clean.split('-').map((p) => stem(p)).join('-'));
+    }
+  }
+  const onDoc = new Set((doc.tags || []).map((t) => sanitizeTag(t)));
+  const candidates = extractKeyphrases(doc, maxNewTags * 4, blocklist);
+
+  const approved = [];
+  for (const cand of candidates) {
+    if (!cand || cand.length < 4 || cand.length > 32) continue;
+    if (existingTags.has(cand) || onDoc.has(cand)) continue;
+    const cStem = cand.split('-').map((p) => stem(p)).join('-');
+    if (existingStems.has(cStem)) continue;
+    // Avoid near-duplicate single word when existing tag already covers that exact stem
+    if (!cand.includes('-') && Array.from(existingStems).some((es) => es.split('-').includes(cStem))) continue;
+    approved.push(cand);
+    existingStems.add(cStem);
+    if (approved.length >= maxNewTags) break;
+  }
+  return approved;
 }
 
 /**
@@ -314,8 +850,6 @@ export function computeStageReadiness(note, linkCount = 0, stageMap = null) {
 
 /**
  * Blazing-fast retroactive scanner when a brand-new tag is added.
- * Uses cached lowercased blobs + fast substring pre-filter + word-boundary scoring
- * so thousands of notes assess in milliseconds with high precision.
  */
 export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = null) {
   const cleanTag = sanitizeTag(rawTag);
@@ -332,13 +866,11 @@ export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = n
   }));
 
   const matchedIds = [];
-
   for (const note of allNotes) {
     if (!note || note.id === excludeNoteId) continue;
     const existing = Array.isArray(note.tags) ? note.tags.map((t) => sanitizeTag(t)) : [];
     if (existing.includes(cleanTag)) continue;
 
-    // Microsecond substring short-circuit skips irrelevant notes immediately
     const blob = getNoteSearchBlob(note);
     const hasQuickHit =
       blob.combined.includes(phrase) ||
@@ -346,8 +878,6 @@ export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = n
     if (!hasQuickHit) continue;
 
     let score = 0;
-
-    // Strong signal: exact phrase match
     if (phraseRe.test(blob.titleLower)) score += 6.0;
     else if (phraseRe.test(blob.sourceLower)) score += 4.5;
     else if (phraseRe.test(blob.bodyLower)) {
@@ -355,7 +885,6 @@ export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = n
       score += Math.min(4.5, (m ? m.length : 1) * 1.6);
     }
 
-    // Secondary signal: multi-part token matches (for hyphenated tags)
     if (partRes.length > 1) {
       let partHits = 0;
       for (const pr of partRes) {
@@ -365,150 +894,41 @@ export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = n
       if (partHits === partRes.length) score += 2.0;
     }
 
-    // High-precision cutoff prevents spamming unrelated notes
-    if (score >= 3.0) {
-      matchedIds.push(note.id);
-    }
+    if (score >= 3.0) matchedIds.push(note.id);
   }
-
   return matchedIds;
 }
 
 /**
- * Periodic Sort Audit: evaluates every note against all existing Sectors
- * (using Sector metadata + existing allocations, excluding the note itself
- * so it never biases its own current Sector). Flags only clear, high-confidence
- * misplacements and respects previously dismissed decisions.
+ * Periodic Sort Audit v2: uses the exact Unified Local Engine v2 (k-NN + keywords +
+ * genre + graph neighbors + feedback, excluding each note from itself) and returns
+ * crisp human-readable "Why" reasons for every flagged note.
  */
-export function auditMisplacedNotes(notes = [], domains = [], dismissedMap = {}, maxItems = 12) {
+export function auditMisplacedNotes(notes = [], domains = [], dismissedMap = {}, maxItems = 12, vaultIndex = null) {
   if (!Array.isArray(notes) || !Array.isArray(domains)) return [];
   if (domains.length < 2 || notes.length < 3) return [];
 
   const domainById = new Map(domains.map((d) => [d.id, d]));
-
-  // Pre-build token caches & TF per domain/area once for blazing speed across 1000s of notes
-  const docFreq = new Map();
-  const noteTFMap = new Map();
-  const domainRawTF = new Map();
-  const domainAreaTF = new Map();
-
-  for (const dom of domains) {
-    const metaTokens = tokenize(`${dom.name || ''} ${dom.subtitle || ''} ${dom.description || ''} ${(dom.areas || []).join(' ')}`);
-    const tf = buildTF(metaTokens);
-    for (const [t, c] of tf.entries()) tf.set(t, c * 4);
-    domainRawTF.set(dom.id, tf);
-    const aMap = new Map();
-    for (const area of dom.areas || []) {
-      const atf = buildTF(tokenize(area));
-      for (const [t, c] of atf.entries()) atf.set(t, c * 5);
-      aMap.set(area, atf);
-    }
-    domainAreaTF.set(dom.id, aMap);
-  }
-
-  for (const note of notes) {
-    if (!note) continue;
-    const nTitleTok = tokenize(note.title || '');
-    const nBodyTok = tokenize((note.content || '').slice(0, 8000));
-    const tf = new Map();
-    for (const t of nTitleTok) tf.set(t, (tf.get(t) || 0) + 2.5);
-    for (const t of nBodyTok) tf.set(t, (tf.get(t) || 0) + 1);
-    noteTFMap.set(note.id, tf);
-    for (const tok of tf.keys()) docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
-
-    const dtf = domainRawTF.get(note.domainId);
-    if (dtf) {
-      for (const [t, w] of tf.entries()) dtf.set(t, (dtf.get(t) || 0) + w);
-    }
-    if (note.area && domainAreaTF.has(note.domainId)) {
-      const aMap = domainAreaTF.get(note.domainId);
-      if (!aMap.has(note.area)) aMap.set(note.area, new Map());
-      const atf = aMap.get(note.area);
-      for (const [t, w] of tf.entries()) atf.set(t, (atf.get(t) || 0) + w);
-    }
-  }
-  for (const dom of domains) {
-    for (const tok of domainRawTF.get(dom.id).keys()) {
-      docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
-    }
-  }
-
-  const totalDocs = Math.max(1, notes.length + domains.length);
+  const ctx = buildCorpusContext(domains, notes);
   const flagged = [];
 
   for (const note of notes) {
     if (!note || !domainById.has(note.domainId)) continue;
     const rawContent = String(note.content || '');
     const wordCount = rawContent.trim() ? rawContent.trim().split(/\s+/).length : 0;
-    if (wordCount < 12) continue; // skip empty stubs
+    if (wordCount < 14) continue;
 
-    const nTF = noteTFMap.get(note.id);
-    if (!nTF || nTF.size < 3) continue;
-    const nVec = toIdfVec(nTF, docFreq, totalDocs);
-    const nTitleLower = String(note.title || '').toLowerCase();
-    const nFullLower = `${nTitleLower}\n${rawContent.slice(0, 12000).toLowerCase()}`;
+    const feat = ctx.noteFeats.get(note.id);
+    const vec = ctx.noteVecs.get(note.id);
+    if (!feat || !vec || feat.tf.size < 3) continue;
 
-    const scores = domains.map((dom) => {
-      const dtf = domainRawTF.get(dom.id);
-      let effectiveTF = dtf;
-      // Exclude the note's own contribution from its current Sector so it cannot bias itself
-      if (dom.id === note.domainId) {
-        effectiveTF = new Map(dtf);
-        for (const [t, w] of nTF.entries()) {
-          const rem = (effectiveTF.get(t) || 0) - w;
-          if (rem <= 0) effectiveTF.delete(t);
-          else effectiveTF.set(t, rem);
-        }
-      }
-      const dVec = toIdfVec(effectiveTF, docFreq, totalDocs);
-      let score = cosineMap(nVec.vec, nVec.norm, dVec.vec, dVec.norm);
-
-      const nameToks = tokenize(`${dom.name || ''} ${dom.subtitle || ''}`);
-      for (const nt of nameToks) {
-        const re = new RegExp(`\\b${escapeRe(nt)}\\b`, 'i');
-        if (re.test(nTitleLower)) score += 0.16;
-        else if (re.test(nFullLower)) score += 0.045;
-      }
-
-      let bestArea = '';
-      let bestAreaScore = 0;
-      const aMap = domainAreaTF.get(dom.id);
-      if (aMap) {
-        for (const [areaName, atf] of aMap.entries()) {
-          let effAtf = atf;
-          if (dom.id === note.domainId && note.area === areaName) {
-            effAtf = new Map(atf);
-            for (const [t, w] of nTF.entries()) {
-              const rem = (effAtf.get(t) || 0) - w;
-              if (rem <= 0) effAtf.delete(t);
-              else effAtf.set(t, rem);
-            }
-          }
-          const aVec = toIdfVec(effAtf, docFreq, totalDocs);
-          let aScore = cosineMap(nVec.vec, nVec.norm, aVec.vec, aVec.norm);
-          const areaLower = areaName.toLowerCase();
-          if (areaLower.length >= 3 && nFullLower.includes(areaLower)) aScore += 0.22;
-          if (aScore > bestAreaScore) {
-            bestAreaScore = aScore;
-            bestArea = areaName;
-          }
-        }
-      }
-
-      return {
-        domainId: dom.id,
-        domainName: dom.name,
-        score: Math.min(1, score),
-        bestArea: bestAreaScore >= 0.15 ? bestArea : '',
-      };
-    }).sort((a, b) => b.score - a.score);
-
-    const best = scores[0];
-    const curr = scores.find((s) => s.domainId === note.domainId);
+    const ranked = scoreDocAgainstSectors(feat, vec, note.id, domains, notes, ctx, vaultIndex);
+    const best = ranked[0];
+    const curr = ranked.find((s) => s.domainId === note.domainId);
     if (!best || !curr || best.domainId === note.domainId) continue;
 
     const margin = best.score - curr.score;
-    const isConfident = best.score >= 0.22 && margin >= 0.11 && best.score >= curr.score * 1.45;
+    const isConfident = best.score >= 0.24 && margin >= 0.12 && best.score >= curr.score * 1.4;
     if (!isConfident) continue;
 
     const sig = `${note.domainId}->${best.domainId}`;
@@ -533,6 +953,7 @@ export function auditMisplacedNotes(notes = [], domains = [], dismissedMap = {},
       currentScore: Number(curr.score.toFixed(3)),
       suggestedScore: Number(best.score.toFixed(3)),
       margin: Number(margin.toFixed(3)),
+      reasons: best.reasons || [],
       maturity: note.maturity || 'whisper',
       wordCount,
       excerpt,

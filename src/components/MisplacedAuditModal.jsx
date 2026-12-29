@@ -157,6 +157,17 @@ export function MisplacedAuditModal() {
             </div>
           </div>
 
+          {current.reasons?.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', fontSize: 11, color: 'var(--text-muted)' }}>
+              <span style={{ color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em', fontSize: 9.5 }}>Why:</span>
+              {current.reasons.map((r, i) => (
+                <span key={i} className="rk-chip" style={{ fontSize: 10, padding: '1px 6px' }}>
+                  {r}
+                </span>
+              ))}
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
             <div style={{ display: 'flex', gap: 6 }}>
               <button

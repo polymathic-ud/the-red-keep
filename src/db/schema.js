@@ -161,10 +161,10 @@ export const DEFAULT_DOMAINS = [
   {
     id: 'philosophy',
     name: 'Philosophy & Ethics',
-    subtitle: 'Jurisprudence & Theory',
+    subtitle: 'Ethics, Justice & Theory',
     color: '#a38976',
     angle: 210,
-    description: 'Legal theory, ethics, incentives, political philosophy, psychology, and human nature.',
+    description: 'Moral philosophy, justice, normative ethics, social contract, incentives, psychology, and human nature.',
   },
 ];
 

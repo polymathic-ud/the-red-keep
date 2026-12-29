@@ -28,7 +28,12 @@ import {
   classifySectorAndArea,
   classifyStageOnUpload,
   findNotesMatchingNewTag,
+  inferSectorProfileFromTitle,
+  proposeSmartNewTags,
+  recordClassifierFeedback,
 } from '../engine/autoClassifier';
+import { loadAIConfig } from '../engine/councilEngine';
+import { classifyWithLLM, generateSectorProfileWithLLM, shouldUseAIForSorting } from '../engine/llmRouter';
 import {
   computeAutoEdgesForNote,
   computeAutoEdgesForVault,
@@ -466,6 +471,9 @@ export function VaultProvider({ children }) {
         nextPatch.area = '';
       }
     }
+    if (nextPatch.domainId && nextPatch.domainId !== current.domainId && !options.skipFeedback) {
+      recordClassifierFeedback(current, nextPatch.domainId, current.domainId);
+    }
 
     if (nextPatch.area !== undefined) {
       nextPatch.area = String(nextPatch.area || '').trim();
@@ -798,25 +806,71 @@ export function VaultProvider({ children }) {
     let autoSortedCount = 0;
     const stageCounts = {};
     const newPrompts = [];
+    const existingTagsFlat = Array.from(
+      new Set(
+        notesRef.current.flatMap((n) => (Array.isArray(n.tags) ? n.tags : [])).map((t) => sanitizeTag(t)).filter(Boolean)
+      )
+    );
+    const aiCfg = loadAIConfig();
+    const useAI = shouldUseAIForSorting(aiCfg);
+    let newTagCount = 0;
 
     if (result.notes.length) {
-      // Snapshot existing notes BEFORE adding uploads so auto-tagging & auto-sorting ONLY use existing allocations
+      // Snapshot existing notes BEFORE adding uploads so existing-tag matching uses ONLY existing tags
       const existingSnapshot = notesRef.current;
       const workingExistingForSort = [...existingSnapshot];
+      const preparedNotes = [];
 
-      const preparedNotes = result.notes.map((imported) => {
+      for (const imported of result.notes) {
         // 1. Auto-assign meaningful stage (Idea / Note / Brief / Final)
         const stageInfo = classifyStageOnUpload(imported);
         const maturity = stageInfo.stage;
         stageCounts[maturity] = (stageCounts[maturity] || 0) + 1;
 
-        // 2. Auto-sort into best Sector + sub-Area using sector names AND existing allocations
+        // 2. Auto-sort using Unified Local Engine v2 FIRST (<5 ms)
         let domainId = imported.domainId || fallbackDomId;
         let area = cleanArea || imported.area || '';
+        let cls = null;
+        let llmRes = null;
+
         if (autoSort) {
-          onProgress?.(`Auto-sorting «${imported.title}» into best sector…`);
-          const cls = classifySectorAndArea(imported, domainsRef.current, workingExistingForSort);
-          if (!cls.needsNewSector && cls.bestDomainId) {
+          onProgress?.(`Analyzing «${imported.title}»…`);
+          cls = classifySectorAndArea(imported, domainsRef.current, workingExistingForSort);
+
+          // Upgrade via fast LLM (Groq Free / Gemini Free / OpenRouter :free / Local Ollama) when configured & helpful
+          if (useAI && (cls.needsNewSector || cls.confidence < 0.72 || autoTagCfg.allowNewTags)) {
+            onProgress?.(`Smart-sorting «${imported.title}» via AI…`);
+            llmRes = await classifyWithLLM(
+              imported,
+              domainsRef.current,
+              existingTagsFlat,
+              aiCfg,
+              Boolean(autoTagCfg.allowNewTags)
+            );
+          }
+
+          if (llmRes && !llmRes.needsNewSector && llmRes.domainId) {
+            domainId = llmRes.domainId;
+            if (!cleanArea && llmRes.area) area = llmRes.area;
+            autoSortedCount += 1;
+          } else if (llmRes && llmRes.needsNewSector) {
+            domainId = cls.bestDomainId || fallbackDomId;
+            const nsName = llmRes.newSector?.name || cls.suggestedSectorName;
+            newPrompts.push({
+              noteId: imported.id,
+              title: imported.title,
+              stage: maturity,
+              bestDomainId: cls.bestDomainId || fallbackDomId,
+              ranked: cls.ranked,
+              reason: llmRes.reason || (cls.reasons || []).join(' · '),
+              suggestedSectorName: nsName,
+              suggestedSectorProfile:
+                llmRes.newSector?.description
+                  ? llmRes.newSector
+                  : inferSectorProfileFromTitle(nsName, imported),
+              sampleDoc: { title: imported.title, content: String(imported.content || '').slice(0, 1200) },
+            });
+          } else if (!cls.needsNewSector && cls.bestDomainId) {
             domainId = cls.bestDomainId;
             if (!cleanArea && cls.bestArea) area = cls.bestArea;
             autoSortedCount += 1;
@@ -828,23 +882,64 @@ export function VaultProvider({ children }) {
               stage: maturity,
               bestDomainId: cls.bestDomainId || fallbackDomId,
               ranked: cls.ranked,
+              reason: (cls.reasons || []).join(' · '),
               suggestedSectorName: cls.suggestedSectorName,
+              suggestedSectorProfile: cls.suggestedSectorProfile || inferSectorProfileFromTitle(cls.suggestedSectorName, imported),
+              sampleDoc: { title: imported.title, content: String(imported.content || '').slice(0, 1200) },
             });
           }
         }
 
-        // 3. Auto-tag ONLY from existing vault tags
+        // 3. Auto-tag: match EXISTING tags first
         let tags = Array.isArray(imported.tags) ? [...imported.tags] : [];
+        const seen = new Set(tags.map((t) => sanitizeTag(t)).filter(Boolean));
         if (autoTagCfg.enabled && existingSnapshot.length > 0) {
-          onProgress?.(`Auto-tagging «${imported.title}» from existing tags…`);
+          onProgress?.(`Tagging «${imported.title}»…`);
           const matched = matchExistingTagsForUpload(imported, existingSnapshot, autoTagCfg);
-          if (matched.length) {
-            const seen = new Set(tags.map((t) => t.toLowerCase()));
-            for (const m of matched) {
-              if (!seen.has(m.toLowerCase())) {
-                tags.push(m);
-                seen.add(m.toLowerCase());
-                autoTagCount += 1;
+          for (const m of matched) {
+            const cleanM = sanitizeTag(m);
+            if (cleanM && !seen.has(cleanM)) {
+              tags.push(cleanM);
+              seen.add(cleanM);
+              autoTagCount += 1;
+            }
+          }
+        }
+
+        // 3b. Optional 5-gate safe NEW tag creation (blocklisted words & junk blocked!)
+        if (autoTagCfg.enabled && autoTagCfg.allowNewTags && (autoTagCfg.maxNewTags ?? 2) > 0) {
+          const cap = autoTagCfg.maxNewTags ?? 2;
+          const blockSet = new Set((autoTagCfg.blocklist || []).map((b) => sanitizeTag(b)));
+          const existingSet = new Set(existingTagsFlat);
+          let addedNew = 0;
+
+          // Prefer LLM-suggested clean tags if available, always passing through blocklist & sanitizeTag
+          const llmTags = Array.isArray(llmRes?.tags) ? llmRes.tags : [];
+          for (const lt of llmTags) {
+            if (addedNew >= cap) break;
+            const c = sanitizeTag(lt);
+            if (!c || c.length < 3 || blockSet.has(c) || seen.has(c)) continue;
+            tags.push(c);
+            seen.add(c);
+            if (!existingSet.has(c)) {
+              newTagCount += 1;
+              addedNew += 1;
+            }
+          }
+
+          if (addedNew < cap) {
+            const safeNew = proposeSmartNewTags(
+              { ...imported, tags },
+              workingExistingForSort,
+              cap - addedNew,
+              autoTagCfg.blocklist || []
+            );
+            for (const nt of safeNew) {
+              if (!seen.has(nt)) {
+                tags.push(nt);
+                seen.add(nt);
+                newTagCount += 1;
+                addedNew += 1;
               }
             }
           }
@@ -858,8 +953,8 @@ export function VaultProvider({ children }) {
           tags,
         };
         workingExistingForSort.push(prepared);
-        return prepared;
-      });
+        preparedNotes.push(prepared);
+      }
 
       result.notes = preparedNotes;
       const nextNotes = [...preparedNotes, ...notesRef.current];
@@ -906,7 +1001,7 @@ export function VaultProvider({ children }) {
     const extras = [
       autoSortedCount ? `auto-sorted ${autoSortedCount}` : '',
       stageSummary ? `staged ${stageSummary}` : '',
-      autoTagCount ? `auto-tagged ${autoTagCount}` : '',
+      autoTagCount || newTagCount ? `tagged ${autoTagCount + newTagCount}${newTagCount ? ` (${newTagCount} new)` : ''}` : '',
       autoCount ? `auto-linked ${autoCount}` : '',
       newPrompts.length ? `${newPrompts.length} awaiting sector` : '',
     ].filter(Boolean).join(' · ');
@@ -922,19 +1017,30 @@ export function VaultProvider({ children }) {
     setPendingSectorPrompts((prev) => prev.filter((p) => p.noteId !== noteId));
   }, []);
 
-  const resolveSectorPrompt = useCallback(async (noteId, { createNew, newSectorName, newSectorColor, domainId, area }) => {
+  const resolveSectorPrompt = useCallback(async (noteId, {
+    createNew,
+    newSectorName,
+    newSectorSubtitle,
+    newSectorDescription,
+    newSectorKeywords,
+    newSectorColor,
+    domainId,
+    area,
+  }) => {
     let finalDomId = domainId;
     let sectorLabel = '';
     const cleanArea = String(area || '').trim();
 
     if (createNew && newSectorName?.trim()) {
       const name = newSectorName.trim();
+      const inferred = inferSectorProfileFromTitle(name);
       const angle = Math.round((domainsRef.current.length * 52) % 360) - 90;
       const created = {
         id: createId('dom'),
         name,
-        subtitle: 'Custom Sector',
-        description: `Auto-created sector for ${name}.`,
+        subtitle: (newSectorSubtitle || '').trim() || inferred.subtitle,
+        description: (newSectorDescription || '').trim() || inferred.description,
+        keywords: Array.isArray(newSectorKeywords) && newSectorKeywords.length ? newSectorKeywords : inferred.keywords,
         color: newSectorColor || '#7b97ab',
         angle,
         areas: cleanArea ? [cleanArea] : [],
@@ -1389,11 +1495,26 @@ export function VaultProvider({ children }) {
     return { tag: clean, matchedCount: updatedNotes.length };
   }, [showToast]);
 
+  const inferSectorDetails = useCallback(async (title, sampleDoc = null) => {
+    const aiCfg = loadAIConfig();
+    if (shouldUseAIForSorting(aiCfg)) {
+      const ctxText = sampleDoc ? `${sampleDoc.title || ''}\n${String(sampleDoc.content || '').slice(0, 500)}` : '';
+      const llmProf = await generateSectorProfileWithLLM(title, ctxText, aiCfg);
+      if (llmProf && (llmProf.description || llmProf.keywords?.length)) {
+        return llmProf;
+      }
+    }
+    return inferSectorProfileFromTitle(title, sampleDoc);
+  }, []);
+
   const runSortAudit = useCallback(({ manual = false } = {}) => {
+    const freshIdx = buildVaultIndex(notesRef.current, edgesRef.current);
     const flagged = auditMisplacedNotes(
       notesRef.current,
       domainsRef.current,
-      manual ? {} : dismissedAuditRef.current
+      manual ? {} : dismissedAuditRef.current,
+      12,
+      freshIdx
     );
     setLastSortAuditAt(Date.now());
     setMisplacedAlerts(flagged);
@@ -1411,7 +1532,8 @@ export function VaultProvider({ children }) {
   useEffect(() => {
     if (!ready) return;
     const runQuiet = () => {
-      const flagged = auditMisplacedNotes(notesRef.current, domainsRef.current, dismissedAuditRef.current);
+      const freshIdx = buildVaultIndex(notesRef.current, edgesRef.current);
+      const flagged = auditMisplacedNotes(notesRef.current, domainsRef.current, dismissedAuditRef.current, 12, freshIdx);
       setLastSortAuditAt(Date.now());
       if (flagged.length) {
         setMisplacedAlerts((prev) => (prev.length > 0 ? prev : flagged));
@@ -1438,6 +1560,8 @@ export function VaultProvider({ children }) {
 
   const dismissMisplacedAlert = useCallback((alert) => {
     if (!alert) return;
+    const noteObj = notesRef.current.find((n) => n.id === alert.noteId);
+    if (noteObj) recordClassifierFeedback(noteObj, alert.currentDomainId, alert.suggestedDomainId);
     const sig = `${alert.currentDomainId}->${alert.suggestedDomainId}`;
     const next = { ...dismissedAuditRef.current, [alert.noteId]: sig };
     dismissedAuditRef.current = saveDismissedAudit(next);
@@ -1544,6 +1668,7 @@ export function VaultProvider({ children }) {
     pendingSectorPrompts,
     resolveSectorPrompt,
     dismissSectorPrompt,
+    inferSectorDetails,
     misplacedAlerts,
     lastSortAuditAt,
     runSortAudit,

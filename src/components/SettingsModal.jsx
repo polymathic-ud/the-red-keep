@@ -22,6 +22,7 @@ import { formatRelativeTime } from '../db/schema';
 import { downloadVaultJSON, downloadVaultMarkdownZip } from '../db/vaultIO';
 import { ACCEPTED_FILE_EXTENSIONS } from '../engine/documentImporter';
 import { loadAIConfig, saveAIConfig } from '../engine/councilEngine';
+import { AI_PRESETS, testAIConnection } from '../engine/llmRouter';
 import { sanitizeTag } from '../engine/wikilinkParser';
 import { useVault } from '../state/VaultContext';
 
@@ -60,6 +61,7 @@ export function SettingsModal() {
     addAreaToDomain,
     renameAreaInDomain,
     deleteAreaFromDomain,
+    inferSectorDetails,
     runSortAudit,
     lastSortAuditAt,
     createGlobalTag,
@@ -80,13 +82,17 @@ export function SettingsModal() {
   const [newDomName, setNewDomName] = useState('');
   const [newDomSub, setNewDomSub] = useState('');
   const [newDomDesc, setNewDomDesc] = useState('');
+  const [newDomKeywords, setNewDomKeywords] = useState('');
   const [newDomColor, setNewDomColor] = useState(PRESET_COLORS[0]);
   const [editingDomId, setEditingDomId] = useState(null);
-  const [editingDomDraft, setEditingDomDraft] = useState({ name: '', subtitle: '', description: '', color: PRESET_COLORS[0] });
+  const [editingDomDraft, setEditingDomDraft] = useState({ name: '', subtitle: '', description: '', keywords: '', color: PRESET_COLORS[0] });
+  const [sectorFillBusy, setSectorFillBusy] = useState(false);
   const [areaDrafts, setAreaDrafts] = useState({});
   const [editingArea, setEditingArea] = useState(null); // { domId, name }
   const [editingAreaDraft, setEditingAreaDraft] = useState('');
   const [aiCfg, setAiCfg] = useState(() => loadAIConfig());
+  const [aiTestBusy, setAiTestBusy] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState(null);
   const [importBusy, setImportBusy] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [importErrors, setImportErrors] = useState([]);
@@ -97,6 +103,7 @@ export function SettingsModal() {
   // Tag Manager state
   const [tagSearch, setTagSearch] = useState('');
   const [newTagDraft, setNewTagDraft] = useState('');
+  const [blocklistDraft, setBlocklistDraft] = useState(() => (autoTagCfg?.blocklist || []).join(', '));
   const [editingTag, setEditingTag] = useState(null);
   const [editingTagDraft, setEditingTagDraft] = useState('');
 
@@ -109,6 +116,7 @@ export function SettingsModal() {
         name: target.name || '',
         subtitle: target.subtitle || '',
         description: target.description || '',
+        keywords: Array.isArray(target.keywords) ? target.keywords.join(', ') : '',
         color: target.color || PRESET_COLORS[0],
       });
     }
@@ -121,6 +129,7 @@ export function SettingsModal() {
       name: d.name || '',
       subtitle: d.subtitle || '',
       description: d.description || '',
+      keywords: Array.isArray(d.keywords) ? d.keywords.join(', ') : '',
       color: d.color || PRESET_COLORS[0],
     });
   };
@@ -129,11 +138,16 @@ export function SettingsModal() {
     e.preventDefault();
     const cleanName = editingDomDraft.name.trim();
     if (!cleanName) return;
+    const keywords = String(editingDomDraft.keywords || '')
+      .split(',')
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
     await saveDomain({
       ...dom,
       name: cleanName,
       subtitle: editingDomDraft.subtitle.trim() || 'Custom Sector',
       description: editingDomDraft.description.trim(),
+      keywords,
       color: editingDomDraft.color || dom.color,
     });
     setEditingDomId(null);
@@ -218,16 +232,22 @@ export function SettingsModal() {
     e.preventDefault();
     if (!newDomName.trim()) return;
     const angle = Math.round((domains.length * 52) % 360) - 90;
+    const keywords = String(newDomKeywords || '')
+      .split(',')
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
     await saveDomain({
       name: newDomName.trim(),
       subtitle: newDomSub.trim() || 'Custom Sector',
       description: newDomDesc.trim(),
+      keywords,
       color: newDomColor,
       angle,
     });
     setNewDomName('');
     setNewDomSub('');
     setNewDomDesc('');
+    setNewDomKeywords('');
     showToast('Added new Sector');
   };
 
@@ -418,10 +438,10 @@ export function SettingsModal() {
                   />
                   Automatically match &amp; apply existing tags <strong>only when new files are uploaded</strong>
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'center' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'center' }}>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--text-muted)' }}>
                     <span style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Max Auto-Tags per Upload</span>
+                      <span>Max Existing Tags / Upload</span>
                       <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--bronze-light)' }}>
                         {autoTagCfg?.maxTags ?? 5}
                       </strong>
@@ -436,9 +456,29 @@ export function SettingsModal() {
                       style={{ padding: 0, accentColor: 'var(--sage)' }}
                     />
                   </label>
-                  <div style={{ fontSize: 11, color: 'var(--text-faint)', maxWidth: 235, lineHeight: 1.4 }}>
-                    Uploads only apply existing tags. When you manually add a <strong>brand-new tag</strong>, all notes are quickly scanned and auto-tagged only where genuinely relevant.
-                  </div>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Max New Tags (5-Gate Filter)</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--bronze-light)' }}>
+                        {autoTagCfg?.allowNewTags ? (autoTagCfg?.maxNewTags ?? 2) : 0}
+                      </strong>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="4"
+                      step="1"
+                      value={autoTagCfg?.allowNewTags ? (autoTagCfg?.maxNewTags ?? 2) : 0}
+                      onChange={(e) => {
+                        const v = parseInt(e.target.value, 10);
+                        updateAutoTagConfig({ allowNewTags: v > 0, maxNewTags: v });
+                      }}
+                      style={{ padding: 0, accentColor: 'var(--bronze)' }}
+                    />
+                  </label>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.4 }}>
+                  Matches existing tags first. New tags only pass when they are real 1–2 word title/heading concepts (boilerplate, filler &amp; blocklisted words rejected). Manually adding a brand-new tag scans all notes retroactively.
                 </div>
               </div>
 
@@ -577,6 +617,28 @@ export function SettingsModal() {
                 </div>
                 <button type="submit" className="rk-btn rk-btn-bronze" style={{ flexShrink: 0 }}>
                   <Plus size={13} /> Add &amp; Scan
+                </button>
+              </form>
+
+              <form
+                style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const nextList = blocklistDraft.split(',').map((s) => sanitizeTag(s)).filter(Boolean);
+                  updateAutoTagConfig({ blocklist: nextList });
+                  setBlocklistDraft(nextList.join(', '));
+                  showToast(`Saved auto-tag blocklist (${nextList.length} term${nextList.length === 1 ? '' : 's'})`);
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder="Never auto-create these tags (comma-separated)…"
+                  value={blocklistDraft}
+                  onChange={(e) => setBlocklistDraft(e.target.value)}
+                  style={{ flex: 1, fontSize: 11.5, fontFamily: 'var(--font-mono)' }}
+                />
+                <button type="submit" className="rk-btn" style={{ flexShrink: 0, fontSize: 11 }}>
+                  Save Blocklist
                 </button>
               </form>
 
@@ -796,22 +858,49 @@ export function SettingsModal() {
                     <div key={d.id} className="rk-panel-card" style={{ padding: 12, gap: 9 }}>
                       {isEditingDom ? (
                         <form onSubmit={(e) => commitEditDomain(e, d)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                          <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
                             <input
                               type="text"
                               autoFocus
                               placeholder="Sector name…"
                               value={editingDomDraft.name}
                               onChange={(e) => setEditingDomDraft((p) => ({ ...p, name: e.target.value }))}
-                              style={{ fontSize: 12.5 }}
+                              style={{ fontSize: 12.5, flex: 1 }}
                             />
                             <input
                               type="text"
                               placeholder="Subtitle / focus…"
                               value={editingDomDraft.subtitle}
                               onChange={(e) => setEditingDomDraft((p) => ({ ...p, subtitle: e.target.value }))}
-                              style={{ fontSize: 12.5 }}
+                              style={{ fontSize: 12.5, flex: 1 }}
                             />
+                            <button
+                              type="button"
+                              className="rk-btn"
+                              style={{ fontSize: 10.5, padding: '5px 8px', flexShrink: 0 }}
+                              title="Infer subtitle, description & keywords from Sector title"
+                              disabled={sectorFillBusy}
+                              onClick={async () => {
+                                if (!editingDomDraft.name.trim()) return;
+                                setSectorFillBusy(true);
+                                try {
+                                  const prof = await inferSectorDetails(editingDomDraft.name.trim());
+                                  if (prof) {
+                                    setEditingDomDraft((p) => ({
+                                      ...p,
+                                      subtitle: prof.subtitle || p.subtitle,
+                                      description: prof.description || p.description,
+                                      keywords: prof.keywords?.length ? prof.keywords.join(', ') : p.keywords,
+                                    }));
+                                  }
+                                } finally {
+                                  setSectorFillBusy(false);
+                                }
+                              }}
+                            >
+                              {sectorFillBusy ? <Loader2 size={11} className="spin" /> : <Wand2 size={11} />}
+                              Auto-fill
+                            </button>
                           </div>
                           <input
                             type="text"
@@ -819,6 +908,13 @@ export function SettingsModal() {
                             value={editingDomDraft.description}
                             onChange={(e) => setEditingDomDraft((p) => ({ ...p, description: e.target.value }))}
                             style={{ fontSize: 12 }}
+                          />
+                          <input
+                            type="text"
+                            placeholder="Signal keywords (comma-separated, e.g. unclos, precedent, judicial review)…"
+                            value={editingDomDraft.keywords}
+                            onChange={(e) => setEditingDomDraft((p) => ({ ...p, keywords: e.target.value }))}
+                            style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)' }}
                           />
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -967,12 +1063,37 @@ export function SettingsModal() {
               </div>
 
               <form onSubmit={handleAddDomain} className="rk-panel-card" style={{ padding: 14 }}>
-                <div className="rk-section-title">Create New Sector</div>
+                <div className="rk-section-title">
+                  <span>Create New Sector</span>
+                  <button
+                    type="button"
+                    className="rk-chip"
+                    style={{ fontSize: 10.5, color: 'var(--bronze-light)' }}
+                    disabled={sectorFillBusy || !newDomName.trim()}
+                    onClick={async () => {
+                      if (!newDomName.trim()) return;
+                      setSectorFillBusy(true);
+                      try {
+                        const prof = await inferSectorDetails(newDomName.trim());
+                        if (prof) {
+                          if (prof.subtitle) setNewDomSub(prof.subtitle);
+                          if (prof.description) setNewDomDesc(prof.description);
+                          if (prof.keywords?.length) setNewDomKeywords(prof.keywords.join(', '));
+                        }
+                      } finally {
+                        setSectorFillBusy(false);
+                      }
+                    }}
+                  >
+                    {sectorFillBusy ? <Loader2 size={10} className="spin" /> : <Wand2 size={10} />} Auto-fill from Title
+                  </button>
+                </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   <input type="text" placeholder="Sector name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
                   <input type="text" placeholder="Subtitle / focus…" value={newDomSub} onChange={(e) => setNewDomSub(e.target.value)} />
                 </div>
-                <input type="text" placeholder="Optional description (helps auto-sort match files accurately)…" value={newDomDesc} onChange={(e) => setNewDomDesc(e.target.value)} style={{ fontSize: 12 }} />
+                <input type="text" placeholder="Description (auto-filled from title or edit freely)…" value={newDomDesc} onChange={(e) => setNewDomDesc(e.target.value)} style={{ fontSize: 12 }} />
+                <input type="text" placeholder="Signal keywords (comma-separated, helps auto-sort match accurately)…" value={newDomKeywords} onChange={(e) => setNewDomKeywords(e.target.value)} style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)' }} />
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     {PRESET_COLORS.map((c) => (
@@ -1165,14 +1286,73 @@ export function SettingsModal() {
             <form onSubmit={handleSaveAI} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                 <KeyRound size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5, color: 'var(--bronze)' }} />
-                The Red Keep works 100% offline. Optionally connect your own API key (stored <strong>exclusively in your browser’s localStorage</strong>) to generate live Small Council advisor responses.
+                Works 100% offline with zero key. For smarter sorting, tag ideas &amp; Sector descriptions <strong>without installing anything on your Mac</strong>, pick a free API preset below (key stored <strong>only in your browser</strong>) — or use unlimited <strong>Local Ollama</strong>.
               </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 10.5, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
+                  Quick Presets
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {AI_PRESETS.map((p) => {
+                    const active =
+                      aiCfg.provider === p.provider &&
+                      (!p.endpoint || aiCfg.endpoint === p.endpoint) &&
+                      aiCfg.model === p.model;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`rk-chip ${active ? 'active' : ''}`}
+                        title={p.note}
+                        style={{
+                          fontSize: 11,
+                          padding: '4px 9px',
+                          cursor: 'pointer',
+                          borderColor: active ? 'var(--bronze)' : 'var(--border-hairline)',
+                          background: active ? 'rgba(200,155,90,0.18)' : 'rgba(255,255,255,0.03)',
+                          color: active ? 'var(--bronze-light)' : 'var(--text-secondary)',
+                        }}
+                        onClick={() => {
+                          setAiCfg((prev) => ({
+                            ...prev,
+                            provider: p.provider,
+                            endpoint: p.endpoint,
+                            model: p.model,
+                            autoSortEnabled: prev.autoSortEnabled !== false,
+                          }));
+                          setAiTestResult(null);
+                        }}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const matched = AI_PRESETS.find((p) => p.provider === aiCfg.provider && (!p.endpoint || aiCfg.endpoint === p.endpoint));
+                  return matched ? (
+                    <div style={{ fontSize: 11, color: 'var(--text-faint)' }}>{matched.note}</div>
+                  ) : null;
+                })()}
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={aiCfg.autoSortEnabled !== false}
+                  onChange={(e) => setAiCfg({ ...aiCfg, autoSortEnabled: e.target.checked })}
+                  style={{ width: 15, height: 15, accentColor: 'var(--bronze)' }}
+                />
+                Use this AI automatically to sharpen <strong>file sorting, new tags &amp; Sector descriptions</strong> (falls back silently if offline)
+              </label>
+
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
                 Provider
                 <select value={aiCfg.provider} onChange={(e) => setAiCfg({ ...aiCfg, provider: e.target.value })}>
-                  <option value="openai_compat">OpenAI / OpenRouter / Groq (Compatible)</option>
+                  <option value="openai_compat">OpenAI-Compatible (Groq / OpenRouter / Ollama Cloud)</option>
                   <option value="gemini">Google Gemini REST API</option>
-                  <option value="ollama">Local Ollama (No key required)</option>
+                  <option value="ollama">Local Ollama (Unlimited $0 on Mac)</option>
                 </select>
               </label>
               {aiCfg.provider !== 'gemini' && (
@@ -1182,7 +1362,7 @@ export function SettingsModal() {
                     type="text"
                     value={aiCfg.endpoint || ''}
                     onChange={(e) => setAiCfg({ ...aiCfg, endpoint: e.target.value })}
-                    placeholder="https://api.openai.com/v1/chat/completions"
+                    placeholder={aiCfg.provider === 'ollama' ? 'http://localhost:11434/v1/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions'}
                   />
                 </label>
               )}
@@ -1192,21 +1372,47 @@ export function SettingsModal() {
                   type="text"
                   value={aiCfg.model || ''}
                   onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                  placeholder={aiCfg.provider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini'}
+                  placeholder={aiCfg.provider === 'gemini' ? 'gemini-2.0-flash' : aiCfg.provider === 'ollama' ? 'qwen2.5:3b' : 'openai/gpt-oss-20b'}
                 />
               </label>
               {aiCfg.provider !== 'ollama' && (
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
-                  API Key (local only)
+                  API Key (stored locally in browser only)
                   <input
                     type="password"
                     value={aiCfg.apiKey || ''}
                     onChange={(e) => setAiCfg({ ...aiCfg, apiKey: e.target.value })}
-                    placeholder="sk-… or AIza…"
+                    placeholder={AI_PRESETS.find((p) => p.endpoint === aiCfg.endpoint && p.provider === aiCfg.provider)?.keyHint || 'gsk_… / AIza… / sk-or-…'}
                   />
                 </label>
               )}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="rk-btn"
+                    disabled={aiTestBusy}
+                    onClick={async () => {
+                      setAiTestBusy(true);
+                      setAiTestResult(null);
+                      try {
+                        const res = await testAIConnection(aiCfg);
+                        setAiTestResult(res);
+                      } finally {
+                        setAiTestBusy(false);
+                      }
+                    }}
+                  >
+                    {aiTestBusy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+                    Test Speed
+                  </button>
+                  {aiTestResult && (
+                    <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: aiTestResult.ok ? 'var(--sage)' : '#df8078' }}>
+                      {aiTestResult.ok ? `Connected · ${aiTestResult.latencyMs} ms` : aiTestResult.error}
+                    </span>
+                  )}
+                </div>
                 <button type="submit" className="rk-btn rk-btn-primary">Save AI Bridge</button>
               </div>
             </form>

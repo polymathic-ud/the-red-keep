@@ -112,11 +112,18 @@ export function compileLocalSynthesis(session, focusNotes) {
  * and Google Gemini REST API.
  */
 export function loadAIConfig() {
+  const fallback = {
+    provider: 'openai_compat',
+    endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+    model: 'openai/gpt-oss-20b',
+    apiKey: '',
+    autoSortEnabled: true,
+  };
   try {
     const raw = localStorage.getItem('rk_ai_config');
-    return raw ? JSON.parse(raw) : { provider: 'openai_compat', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini', apiKey: '' };
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
   } catch {
-    return { provider: 'openai_compat', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini', apiKey: '' };
+    return fallback;
   }
 }
 
@@ -153,15 +160,47 @@ export async function invokeCouncilAI({ config, seat, session, focusNotes, promp
     return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Empty response from Gemini.';
   }
 
-  // OpenAI-compatible (also works for OpenRouter, Groq, DeepSeek, Ollama)
+  const isLocalOllama =
+    config.provider === 'ollama' ||
+    /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(config.endpoint || '');
+
+  if (isLocalOllama) {
+    const base = (config.endpoint || 'http://localhost:11434')
+      .replace(/\/v1\/chat\/completions\/?$/i, '')
+      .replace(/\/api\/chat\/?$/i, '')
+      .replace(/\/+$/, '');
+    const res = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: config.model || 'qwen2.5:3b',
+        stream: false,
+        keep_alive: '30m',
+        options: { temperature: 0.6, num_predict: 420, num_ctx: 3072 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 180)}`);
+    const data = await res.json();
+    return data?.message?.content?.trim() || 'Empty response from Ollama.';
+  }
+
+  // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, OpenAI, etc.)
   const headers = { 'Content-Type': 'application/json' };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-  const res = await fetch(config.endpoint || 'https://api.openai.com/v1/chat/completions', {
+  if ((config.endpoint || '').includes('openrouter.ai')) {
+    headers['HTTP-Referer'] = window.location.origin;
+    headers['X-Title'] = 'The Red Keep';
+  }
+  const res = await fetch(config.endpoint || 'https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      model: config.model || 'gpt-4o-mini',
-      temperature: 0.75,
+      model: config.model || 'openai/gpt-oss-20b',
+      temperature: 0.7,
       max_tokens: 450,
       messages: [
         { role: 'system', content: systemPrompt },
