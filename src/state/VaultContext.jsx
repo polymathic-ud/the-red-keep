@@ -16,6 +16,11 @@ import {
   saveAutoTagConfig,
 } from '../engine/autoTagger';
 import {
+  classifySectorAndArea,
+  classifyStageOnUpload,
+  findNotesMatchingNewTag,
+} from '../engine/autoClassifier';
+import {
   computeAutoEdgesForNote,
   computeAutoEdgesForVault,
   loadAutoWeaveConfig,
@@ -57,6 +62,7 @@ export function VaultProvider({ children }) {
   const [activeCouncilId, setActiveCouncilId] = useState(null);
   const [activeMapId, setActiveMapId] = useState(null);
   const [activeOracleId, setActiveOracleId] = useState(null);
+  const [pendingSectorPrompts, setPendingSectorPrompts] = useState([]);
 
   const setDomainFilter = useCallback((nextDomId) => {
     setDomainFilterRaw(nextDomId);
@@ -287,11 +293,59 @@ export function VaultProvider({ children }) {
     await putRecord('domains', updatedDom);
   }, []);
 
+  // Helper: fast retroactive scan when a brand-new tag is added anywhere in the vault
+  const broadcastNewTags = useCallback(async (candidateTags, sourceNoteId, existingTagsLowerSet) => {
+    if (!Array.isArray(candidateTags) || !candidateTags.length) return;
+    const brandNew = [];
+    const seenNew = new Set();
+    for (const raw of candidateTags) {
+      const clean = sanitizeTag(raw);
+      if (!clean || clean.length < 2) continue;
+      if (existingTagsLowerSet.has(clean) || seenNew.has(clean)) continue;
+      seenNew.add(clean);
+      brandNew.push(clean);
+    }
+    if (!brandNew.length) return;
+
+    const totalTouched = new Set();
+    let workingNotes = notesRef.current;
+    const updates = [];
+    const summaryParts = [];
+
+    for (const newTag of brandNew) {
+      const matchedIds = findNotesMatchingNewTag(newTag, workingNotes, sourceNoteId);
+      if (!matchedIds.length) continue;
+      const matchSet = new Set(matchedIds);
+      workingNotes = workingNotes.map((n) => {
+        if (!matchSet.has(n.id)) return n;
+        const currTags = Array.isArray(n.tags) ? n.tags : [];
+        const updatedNote = { ...n, tags: [...currTags, newTag], updatedAt: Date.now() };
+        updates.push(updatedNote);
+        totalTouched.add(n.id);
+        return updatedNote;
+      });
+      summaryParts.push(`#${newTag} → ${matchedIds.length}`);
+    }
+
+    if (updates.length) {
+      notesRef.current = workingNotes;
+      setNotes(workingNotes);
+      const latestById = new Map();
+      for (const u of updates) latestById.set(u.id, u);
+      for (const u of latestById.values()) await putRecord('notes', u);
+      showToast(`Applied new tag${summaryParts.length > 1 ? 's' : ''}: ${summaryParts.join(', ')} (${totalTouched.size} note${totalTouched.size === 1 ? '' : 's'})`);
+    }
+  }, [showToast]);
+
   // Note CRUD
   const createNote = useCallback(
     async (partial = {}, openInCodex = true) => {
+      const existingTagsLower = new Set();
+      for (const n of notesRef.current) {
+        for (const t of n.tags || []) existingTagsLower.add(sanitizeTag(t));
+      }
       const now = Date.now();
-      const title = partial.title?.trim() || 'Untitled Scroll';
+      const title = partial.title?.trim() || 'Untitled Note';
       const targetDomainId = resolveDomainId(partial.domainId || domainFilter, domains);
       const targetArea =
         partial.area !== undefined
@@ -317,18 +371,30 @@ export function VaultProvider({ children }) {
       setNotes((prev) => [note, ...prev]);
       await putRecord('notes', note);
       if (targetArea) await ensureAreaInDomain(targetDomainId, targetArea);
+      if (note.tags.length) {
+        await broadcastNewTags(note.tags, note.id, existingTagsLower);
+      }
       if (openInCodex) {
         setActiveNoteId(note.id);
         setActiveView('codex');
       }
       return note;
     },
-    [domainFilter, areaFilter, domains, resolveDomainId, ensureAreaInDomain, setActiveNoteId]
+    [domainFilter, areaFilter, domains, resolveDomainId, ensureAreaInDomain, broadcastNewTags, setActiveNoteId]
   );
 
   const updateNote = useCallback(async (id, patch, options = {}) => {
     const current = notesRef.current.find((n) => n.id === id);
     if (!current) return null;
+
+    // Snapshot existing tags BEFORE updating so we detect genuinely brand-new tags
+    let existingTagsLower = null;
+    if (!options.skipTagBroadcast && Array.isArray(patch.tags)) {
+      existingTagsLower = new Set();
+      for (const n of notesRef.current) {
+        for (const t of n.tags || []) existingTagsLower.add(sanitizeTag(t));
+      }
+    }
 
     const nextPatch = { ...patch };
     const nextDomainId = nextPatch.domainId ?? current.domainId;
@@ -353,6 +419,9 @@ export function VaultProvider({ children }) {
     if (nextPatch.area) {
       await ensureAreaInDomain(nextDomainId, nextPatch.area);
     }
+    if (existingTagsLower && Array.isArray(nextPatch.tags)) {
+      await broadcastNewTags(nextPatch.tags, id, existingTagsLower);
+    }
     if (!options.skipRevision && patch.content !== undefined) {
       if (revisionTimer.current) clearTimeout(revisionTimer.current);
       const snap = { ...updated };
@@ -367,7 +436,7 @@ export function VaultProvider({ children }) {
       }, 2800);
     }
     return updated;
-  }, [ensureAreaInDomain]);
+  }, [ensureAreaInDomain, broadcastNewTags]);
 
   const deleteNote = useCallback(
     async (id) => {
@@ -648,17 +717,51 @@ export function VaultProvider({ children }) {
   }, []);
 
   const importDocumentsBatch = useCallback(async (fileList, targetDomainId, onProgress, targetArea = '') => {
-    const resolvedDomId = targetDomainId || domainFilter || domains[0]?.id;
+    const autoSort = !targetDomainId || targetDomainId === 'auto';
+    const fallbackDomId = (!autoSort && targetDomainId) || domainFilter || domainsRef.current[0]?.id;
     const cleanArea = String(targetArea || '').trim();
-    const result = await ingestFiles(fileList, domains, resolvedDomId, onProgress);
+    const result = await ingestFiles(fileList, domainsRef.current, fallbackDomId, onProgress);
     let autoCount = 0;
     let autoTagCount = 0;
+    let autoSortedCount = 0;
+    const stageCounts = {};
+    const newPrompts = [];
 
     if (result.notes.length) {
-      // Snapshot existing notes BEFORE adding uploads so auto-tagging ONLY considers existing tags
+      // Snapshot existing notes BEFORE adding uploads so auto-tagging & auto-sorting ONLY use existing allocations
       const existingSnapshot = notesRef.current;
+      const workingExistingForSort = [...existingSnapshot];
 
       const preparedNotes = result.notes.map((imported) => {
+        // 1. Auto-assign meaningful stage (Idea / Note / Brief / Final)
+        const stageInfo = classifyStageOnUpload(imported);
+        const maturity = stageInfo.stage;
+        stageCounts[maturity] = (stageCounts[maturity] || 0) + 1;
+
+        // 2. Auto-sort into best Sector + sub-Area using sector names AND existing allocations
+        let domainId = imported.domainId || fallbackDomId;
+        let area = cleanArea || imported.area || '';
+        if (autoSort) {
+          onProgress?.(`Auto-sorting «${imported.title}» into best sector…`);
+          const cls = classifySectorAndArea(imported, domainsRef.current, workingExistingForSort);
+          if (!cls.needsNewSector && cls.bestDomainId) {
+            domainId = cls.bestDomainId;
+            if (!cleanArea && cls.bestArea) area = cls.bestArea;
+            autoSortedCount += 1;
+          } else {
+            domainId = cls.bestDomainId || fallbackDomId;
+            newPrompts.push({
+              noteId: imported.id,
+              title: imported.title,
+              stage: maturity,
+              bestDomainId: cls.bestDomainId || fallbackDomId,
+              ranked: cls.ranked,
+              suggestedSectorName: cls.suggestedSectorName,
+            });
+          }
+        }
+
+        // 3. Auto-tag ONLY from existing vault tags
         let tags = Array.isArray(imported.tags) ? [...imported.tags] : [];
         if (autoTagCfg.enabled && existingSnapshot.length > 0) {
           onProgress?.(`Auto-tagging «${imported.title}» from existing tags…`);
@@ -674,22 +777,33 @@ export function VaultProvider({ children }) {
             }
           }
         }
-        return {
+
+        const prepared = {
           ...imported,
-          area: cleanArea || imported.area || '',
+          domainId,
+          area,
+          maturity,
           tags,
         };
+        workingExistingForSort.push(prepared);
+        return prepared;
       });
 
       result.notes = preparedNotes;
       const nextNotes = [...preparedNotes, ...notesRef.current];
       notesRef.current = nextNotes;
       setNotes(nextNotes);
-      for (const n of preparedNotes) await putRecord('notes', n);
-      if (cleanArea) await ensureAreaInDomain(resolvedDomId, cleanArea);
+      for (const n of preparedNotes) {
+        await putRecord('notes', n);
+        if (n.area) await ensureAreaInDomain(n.domainId, n.area);
+      }
       setActiveNoteId(preparedNotes[0].id);
 
-      // Automatically analyze & create typed semantic relationships for newly imported files
+      if (newPrompts.length) {
+        setPendingSectorPrompts((prev) => [...prev, ...newPrompts]);
+      }
+
+      // 4. Automatically analyze & create typed semantic relationships for newly imported files
       if (autoWeaveCfg.enabled && nextNotes.length >= 2) {
         onProgress?.('Auto-weaving semantic relationships…');
         const workingEdges = [...edgesRef.current];
@@ -715,17 +829,65 @@ export function VaultProvider({ children }) {
       const metas = result.attachments.map(({ data: _data, ...meta }) => meta);
       setAttachmentMeta((prev) => [...metas, ...prev]);
     }
+    const stageLabels = { whisper: 'Idea', scroll: 'Note', tome: 'Brief', decree: 'Final' };
+    const stageSummary = Object.entries(stageCounts).map(([k, v]) => `${v} ${stageLabels[k] || k}`).join(', ');
     const extras = [
+      autoSortedCount ? `auto-sorted ${autoSortedCount}` : '',
+      stageSummary ? `staged ${stageSummary}` : '',
       autoTagCount ? `auto-tagged ${autoTagCount}` : '',
-      autoCount ? `auto-wove ${autoCount} link${autoCount === 1 ? '' : 's'}` : '',
+      autoCount ? `auto-linked ${autoCount}` : '',
+      newPrompts.length ? `${newPrompts.length} awaiting sector` : '',
     ].filter(Boolean).join(' · ');
     if (result.errors.length) {
       showToast(`Imported ${result.notes.length} (${result.errors.length} failed)${extras ? ` · ${extras}` : ''}`, 'warn');
     } else if (result.notes.length) {
-      showToast(`Imported ${result.notes.length} scroll${result.notes.length === 1 ? '' : 's'}${extras ? ` · ${extras}` : ''}`);
+      showToast(`Imported ${result.notes.length} note${result.notes.length === 1 ? '' : 's'}${extras ? ` · ${extras}` : ''}`);
     }
     return result;
-  }, [domains, domainFilter, autoWeaveCfg, autoTagCfg, ensureAreaInDomain, setActiveNoteId, showToast]);
+  }, [domainFilter, autoWeaveCfg, autoTagCfg, ensureAreaInDomain, setActiveNoteId, showToast]);
+
+  const dismissSectorPrompt = useCallback((noteId) => {
+    setPendingSectorPrompts((prev) => prev.filter((p) => p.noteId !== noteId));
+  }, []);
+
+  const resolveSectorPrompt = useCallback(async (noteId, { createNew, newSectorName, newSectorColor, domainId, area }) => {
+    let finalDomId = domainId;
+    let sectorLabel = '';
+    const cleanArea = String(area || '').trim();
+
+    if (createNew && newSectorName?.trim()) {
+      const name = newSectorName.trim();
+      const angle = Math.round((domainsRef.current.length * 52) % 360) - 90;
+      const created = {
+        id: createId('dom'),
+        name,
+        subtitle: 'Custom Sector',
+        description: `Auto-created sector for ${name}.`,
+        color: newSectorColor || '#7b97ab',
+        angle,
+        areas: cleanArea ? [cleanArea] : [],
+      };
+      const nextList = [...domainsRef.current, created];
+      domainsRef.current = nextList;
+      setDomains(nextList);
+      await putRecord('domains', created);
+      finalDomId = created.id;
+      sectorLabel = created.name;
+    } else {
+      const found = domainsRef.current.find((d) => d.id === finalDomId);
+      sectorLabel = found?.name || 'Sector';
+    }
+
+    if (finalDomId) {
+      await updateNote(
+        noteId,
+        { domainId: finalDomId, ...(cleanArea ? { area: cleanArea } : {}) },
+        { skipRevision: true, skipTagBroadcast: true }
+      );
+    }
+    setPendingSectorPrompts((prev) => prev.filter((p) => p.noteId !== noteId));
+    showToast(createNew ? `Created sector «${sectorLabel}» & moved note` : `Assigned note to «${sectorLabel}»`);
+  }, [updateNote, showToast]);
 
   const attachmentCountsByNote = useMemo(() => {
     const counts = new Map();
@@ -1148,6 +1310,9 @@ export function VaultProvider({ children }) {
     attachFileToNote,
     removeAttachment,
     importDocumentsBatch,
+    pendingSectorPrompts,
+    resolveSectorPrompt,
+    dismissSectorPrompt,
     updateAutoTagConfig,
     updateAutoWeaveConfig,
     autoWeaveNote,

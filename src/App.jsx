@@ -11,6 +11,7 @@ import { ArchiveForge } from './components/ArchiveForge';
 import { CommandPalette } from './components/CommandPalette';
 import { QuickCapture } from './components/QuickCapture';
 import { SettingsModal } from './components/SettingsModal';
+import { SectorPromptModal } from './components/SectorPromptModal';
 import { ThroneCrest } from './components/Icons';
 
 function RedKeepShell() {
@@ -55,6 +56,7 @@ function RedKeepShell() {
       <CommandPalette />
       <QuickCapture />
       <SettingsModal />
+      <SectorPromptModal />
 
       {toast && (
         <div key={toast.id} className="rk-toast" role="status">

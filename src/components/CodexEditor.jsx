@@ -45,6 +45,7 @@ import {
 import { SCROLL_TEMPLATES } from '../db/templates';
 import { downloadSingleNoteMarkdown } from '../db/vaultIO';
 import { findRelatedNotes, findUnlinkedMentions } from '../engine/cognitive';
+import { computeStageReadiness } from '../engine/autoClassifier';
 import { formatFileSize } from '../engine/documentImporter';
 import { MarkdownView } from '../engine/markdown';
 import { sanitizeTag } from '../engine/wikilinkParser';
@@ -88,6 +89,7 @@ export function CodexEditor() {
   } = useVault();
 
   const [listQuery, setListQuery] = useState('');
+  const [stageFilter, setStageFilter] = useState('all'); // all | whisper | scroll | tome | decree
   const [sortBy, setSortBy] = useState('updated'); // updated | title | maturity | centrality
   const [groupByArea, setGroupByArea] = useState(true);
   const [viewMode, setViewMode] = useState('split'); // write | split | read
@@ -117,9 +119,9 @@ export function CodexEditor() {
 
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
 
-  const filteredNotes = useMemo(() => {
+  const baseScopedNotes = useMemo(() => {
     const q = listQuery.trim().toLowerCase();
-    const list = notes.filter((n) => {
+    return notes.filter((n) => {
       if (domainFilter && n.domainId !== domainFilter) return false;
       if (areaFilter && (n.area || '') !== areaFilter) return false;
       if (tagFilter) {
@@ -137,6 +139,21 @@ export function CodexEditor() {
       }
       return true;
     });
+  }, [notes, domainFilter, areaFilter, tagFilter, listQuery]);
+
+  const stageCounts = useMemo(() => {
+    const counts = { all: baseScopedNotes.length, whisper: 0, scroll: 0, tome: 0, decree: 0 };
+    for (const n of baseScopedNotes) {
+      const st = n.maturity || 'whisper';
+      if (counts[st] !== undefined) counts[st] += 1;
+    }
+    return counts;
+  }, [baseScopedNotes]);
+
+  const filteredNotes = useMemo(() => {
+    const list = stageFilter === 'all'
+      ? [...baseScopedNotes]
+      : baseScopedNotes.filter((n) => (n.maturity || 'whisper') === stageFilter);
 
     list.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -146,7 +163,7 @@ export function CodexEditor() {
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
     return list;
-  }, [notes, domainFilter, areaFilter, tagFilter, listQuery, sortBy, vaultIndex]);
+  }, [baseScopedNotes, stageFilter, sortBy, vaultIndex]);
 
   const activeNote = useMemo(() => notes.find((n) => n.id === activeNoteId) || filteredNotes[0] || null, [notes, activeNoteId, filteredNotes]);
 
@@ -524,6 +541,47 @@ export function CodexEditor() {
               </div>
             )}
           </div>
+
+          {/* Stage pipeline filter pills */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`rk-chip ${stageFilter === 'all' ? 'active' : ''}`}
+              style={{
+                fontSize: 10,
+                padding: '2px 6px',
+                cursor: 'pointer',
+                background: stageFilter === 'all' ? 'rgba(200, 155, 90, 0.2)' : 'transparent',
+                borderColor: stageFilter === 'all' ? 'var(--bronze)' : 'var(--border-hairline)',
+                color: stageFilter === 'all' ? 'var(--bronze-light)' : 'var(--text-muted)',
+              }}
+              onClick={() => setStageFilter('all')}
+            >
+              All {stageCounts.all}
+            </button>
+            {MATURITY_STAGES.map((st) => {
+              const active = stageFilter === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  className="rk-chip"
+                  title={st.description}
+                  style={{
+                    fontSize: 10,
+                    padding: '2px 6px',
+                    cursor: 'pointer',
+                    background: active ? `${st.color}28` : 'transparent',
+                    borderColor: active ? st.color : 'var(--border-hairline)',
+                    color: active ? st.color : 'var(--text-muted)',
+                  }}
+                  onClick={() => setStageFilter(st.id)}
+                >
+                  {st.label} {stageCounts[st.id] || 0}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="rk-note-list">
@@ -794,7 +852,7 @@ export function CodexEditor() {
                 </select>
 
                 <select
-                  aria-label="Scroll maturity stage"
+                  aria-label="Note maturity stage"
                   value={activeNote.maturity}
                   onChange={(e) => updateNote(activeNote.id, { maturity: e.target.value }, { skipRevision: true })}
                   style={{ fontSize: 11.5, padding: '3px 7px', color: MATURITY_MAP[activeNote.maturity]?.color }}
@@ -803,6 +861,54 @@ export function CodexEditor() {
                     <option key={m.id} value={m.id}>{m.label} ({m.sublabel})</option>
                   ))}
                 </select>
+
+                {(() => {
+                  const linkCount = vaultIndex.undirMap.get(activeNote.id)?.size || 0;
+                  const rd = computeStageReadiness(activeNote, linkCount);
+                  const nextColor = rd.nextStage ? MATURITY_MAP[rd.nextStage]?.color : MATURITY_MAP.decree?.color;
+                  return (
+                    <div
+                      title={rd.hint}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        border: `1px solid ${rd.ready && rd.nextStage ? `${nextColor}88` : 'var(--border-hairline)'}`,
+                        background: rd.ready && rd.nextStage ? `${nextColor}1a` : 'rgba(255,255,255,0.03)',
+                        fontSize: 10.5,
+                      }}
+                    >
+                      <div style={{ width: 34, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+                        <div style={{ width: `${rd.progressPct}%`, height: '100%', background: nextColor || 'var(--bronze)' }} />
+                      </div>
+                      <span style={{ color: rd.ready ? nextColor : 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                        {rd.nextStage ? `${rd.progressPct}%` : 'Final'}
+                      </span>
+                      {rd.nextStage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateNote(activeNote.id, { maturity: rd.nextStage }, { skipRevision: true });
+                            showToast(`Promoted «${activeNote.title}» → ${rd.nextLabel}`);
+                          }}
+                          style={{
+                            color: nextColor,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 2,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {rd.ready ? `→ ${rd.nextLabel}` : `Force ${rd.nextLabel}`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <input
                   type="text"

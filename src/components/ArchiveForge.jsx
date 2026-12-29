@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { countWords, EDGE_TYPE_MAP, formatRelativeTime, MATURITY_MAP, MATURITY_STAGES, stripMarkdownExcerpt } from '../db/schema';
 import { getLastBackupAt } from '../db/vaultIO';
+import { computeStageReadiness } from '../engine/autoClassifier';
 import { useVault } from '../state/VaultContext';
 
 const SRS_STORAGE_KEY = 'rk_recall_srs';
@@ -749,16 +750,31 @@ export function ArchiveForge() {
           <div className="rk-kanban">
             {MATURITY_STAGES.map((stage, stageIdx) => {
               const items = byStage[stage.id] || [];
+              const readyCount = stageIdx < MATURITY_STAGES.length - 1
+                ? items.filter((n) => computeStageReadiness(n, vaultIndex.undirMap.get(n.id)?.size || 0).ready).length
+                : 0;
               return (
                 <div key={stage.id} className="rk-kanban-col">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 6, borderBottom: '1px solid var(--border-hairline)' }}>
-                    <div>
-                      <div style={{ fontFamily: 'var(--font-display)', fontSize: 12.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: stage.color }}>
-                        {stage.label}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingBottom: 8, borderBottom: '1px solid var(--border-hairline)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ fontFamily: 'var(--font-display)', fontSize: 12.5, letterSpacing: '0.1em', textTransform: 'uppercase', color: stage.color }}>
+                          {stage.label}
+                        </div>
+                        <span style={{ fontSize: 10, color: 'var(--text-faint)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                          {stage.sublabel}
+                        </span>
                       </div>
-                      <div style={{ fontSize: 10.5, color: 'var(--text-faint)' }}>{stage.sublabel}</div>
+                      <span className="rk-chip rk-chip-mono" style={{ fontSize: 10.5 }}>{items.length}</span>
                     </div>
-                    <span className="rk-chip rk-chip-mono" style={{ fontSize: 10.5 }}>{items.length}</span>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                      {stage.description}
+                    </div>
+                    {readyCount > 0 && (
+                      <div style={{ fontSize: 10, color: MATURITY_STAGES[stageIdx + 1].color, fontFamily: 'var(--font-mono)' }}>
+                        {readyCount} ready to promote → {MATURITY_STAGES[stageIdx + 1].label}
+                      </div>
+                    )}
                   </div>
 
                   {items.length === 0 ? (
@@ -769,6 +785,7 @@ export function ArchiveForge() {
                     items.map((n) => {
                       const dom = domainMap.get(n.domainId);
                       const deg = vaultIndex.undirMap.get(n.id)?.size || 0;
+                      const rd = computeStageReadiness(n, deg);
                       return (
                         <div key={n.id} className="rk-kanban-card">
                           <button
@@ -785,19 +802,38 @@ export function ArchiveForge() {
                             </div>
                           </button>
 
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4, borderTop: '1px solid var(--border-hairline)' }}>
-                            <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
+                          {stageIdx < MATURITY_STAGES.length - 1 && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <div style={{ flex: 1, height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                                <div style={{ width: `${rd.progressPct}%`, height: '100%', background: rd.ready ? MATURITY_STAGES[stageIdx + 1].color : stage.color }} />
+                              </div>
+                              <span style={{ fontSize: 9.5, color: rd.ready ? MATURITY_STAGES[stageIdx + 1].color : 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
+                                {rd.progressPct}%
+                              </span>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingTop: 4, borderTop: '1px solid var(--border-hairline)' }}>
+                            <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {deg} links · {formatRelativeTime(n.updatedAt)}
                             </span>
                             {stageIdx < MATURITY_STAGES.length - 1 && (
                               <button
                                 type="button"
                                 className="rk-chip"
-                                style={{ fontSize: 10, color: MATURITY_STAGES[stageIdx + 1].color, padding: '1px 6px' }}
-                                title={`Promote to ${MATURITY_STAGES[stageIdx + 1].label}`}
+                                title={rd.hint}
+                                style={{
+                                  fontSize: 10,
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                  color: MATURITY_STAGES[stageIdx + 1].color,
+                                  borderColor: rd.ready ? MATURITY_STAGES[stageIdx + 1].color : 'var(--border-hairline)',
+                                  background: rd.ready ? `${MATURITY_STAGES[stageIdx + 1].color}22` : 'transparent',
+                                  padding: '1px 6px',
+                                }}
                                 onClick={() => promoteStage(n, 1)}
                               >
-                                Promote <ArrowRight size={9.5} />
+                                {rd.ready ? `Promote: ${rd.nextLabel}` : 'Promote'} <ArrowRight size={9.5} />
                               </button>
                             )}
                           </div>

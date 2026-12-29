@@ -75,7 +75,7 @@ export function SettingsModal() {
   const [importBusy, setImportBusy] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [importErrors, setImportErrors] = useState([]);
-  const [importDomainId, setImportDomainId] = useState('');
+  const [importDomainId, setImportDomainId] = useState('auto');
   const [importArea, setImportArea] = useState('');
   const [dragActive, setDragActive] = useState(false);
 
@@ -107,8 +107,13 @@ export function SettingsModal() {
     setImportErrors([]);
     setImportStatus('Preparing files…');
     try {
-      const targetDom = importDomainId || domains[0]?.id;
-      const result = await importDocumentsBatch(fileList, targetDom, (msg) => setImportStatus(msg), importArea);
+      const targetDom = importDomainId || 'auto';
+      const result = await importDocumentsBatch(
+        fileList,
+        targetDom,
+        (msg) => setImportStatus(msg),
+        targetDom === 'auto' ? '' : importArea
+      );
       if (result.errors.length) {
         setImportErrors(result.errors);
       }
@@ -242,31 +247,34 @@ export function SettingsModal() {
                     Drop PDFs, Word Docs, Markdown, CSV, HTML, Images or Audio
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
-                    Files are parsed offline into searchable Scrolls. Auto-tagging (from existing tags only) &amp; Auto-Weave run automatically on upload.
+                    Files are parsed offline into searchable notes with smart titles, auto-assigned stage (Idea / Note / Brief / Final), auto-sorting into the best Sector, existing-tag matching &amp; Auto-Link.
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <select
-                    value={importDomainId || domains[0]?.id || ''}
+                    value={importDomainId || 'auto'}
                     onChange={(e) => { setImportDomainId(e.target.value); setImportArea(''); }}
                     style={{ fontSize: 12, padding: '5px 8px' }}
-                    aria-label="Target room for imported files"
+                    aria-label="Target sector for imported files"
                   >
+                    <option value="auto">Auto-detect best sector (prompt if none fits)</option>
                     {domains.map((d) => (
-                      <option key={d.id} value={d.id}>Room: {d.name}</option>
+                      <option key={d.id} value={d.id}>Sector: {d.name}</option>
                     ))}
                   </select>
-                  <select
-                    value={importArea}
-                    onChange={(e) => setImportArea(e.target.value)}
-                    style={{ fontSize: 12, padding: '5px 8px' }}
-                    aria-label="Target area for imported files"
-                  >
-                    <option value="">Area: General</option>
-                    {(domains.find((d) => d.id === (importDomainId || domains[0]?.id))?.areas || []).map((a) => (
-                      <option key={a} value={a}>{a}</option>
-                    ))}
-                  </select>
+                  {importDomainId !== 'auto' && (
+                    <select
+                      value={importArea}
+                      onChange={(e) => setImportArea(e.target.value)}
+                      style={{ fontSize: 12, padding: '5px 8px' }}
+                      aria-label="Target area for imported files"
+                    >
+                      <option value="">Area: Auto / General</option>
+                      {(domains.find((d) => d.id === importDomainId)?.areas || []).map((a) => (
+                        <option key={a} value={a}>{a}</option>
+                      ))}
+                    </select>
+                  )}
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -367,8 +375,8 @@ export function SettingsModal() {
                       style={{ padding: 0, accentColor: 'var(--sage)' }}
                     />
                   </label>
-                  <div style={{ fontSize: 11, color: 'var(--text-faint)', maxWidth: 220, lineHeight: 1.4 }}>
-                    Never invents new tags. You can always create new tags manually in any Scroll or Quick Capture.
+                  <div style={{ fontSize: 11, color: 'var(--text-faint)', maxWidth: 235, lineHeight: 1.4 }}>
+                    Uploads only apply existing tags. When you manually add a <strong>brand-new tag</strong>, all notes are quickly scanned and auto-tagged only where genuinely relevant.
                   </div>
                 </div>
               </div>
