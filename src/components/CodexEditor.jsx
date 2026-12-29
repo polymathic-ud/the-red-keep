@@ -34,11 +34,7 @@ import {
 } from 'lucide-react';
 import {
   countWords,
-  EDGE_TYPE_MAP,
-  EDGE_TYPES,
   formatRelativeTime,
-  MATURITY_MAP,
-  MATURITY_STAGES,
   readingMinutes,
   stripMarkdownExcerpt,
 } from '../db/schema';
@@ -58,6 +54,10 @@ export function CodexEditor() {
     domains,
     allTags,
     vaultIndex,
+    maturityStages: MATURITY_STAGES,
+    maturityMap: MATURITY_MAP,
+    edgeTypes: EDGE_TYPES,
+    edgeTypeMap: EDGE_TYPE_MAP,
     activeNoteId,
     setActiveNoteId,
     canGoBack,
@@ -163,7 +163,7 @@ export function CodexEditor() {
       return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
     return list;
-  }, [baseScopedNotes, stageFilter, sortBy, vaultIndex]);
+  }, [baseScopedNotes, stageFilter, sortBy, vaultIndex, MATURITY_MAP]);
 
   const activeNote = useMemo(() => notes.find((n) => n.id === activeNoteId) || filteredNotes[0] || null, [notes, activeNoteId, filteredNotes]);
 
@@ -226,7 +226,7 @@ export function CodexEditor() {
       .filter((e) => e.sourceId === activeNote.id)
       .map((e) => ({ edge: e, note: vaultIndex.noteMap.get(e.targetId), meta: EDGE_TYPE_MAP[e.type] || EDGE_TYPE_MAP.links }))
       .filter((x) => Boolean(x.note));
-  }, [activeNote, vaultIndex]);
+  }, [activeNote, vaultIndex, EDGE_TYPE_MAP]);
 
   const incoming = useMemo(() => {
     if (!activeNote) return [];
@@ -234,7 +234,7 @@ export function CodexEditor() {
       .filter((e) => e.targetId === activeNote.id)
       .map((e) => ({ edge: e, note: vaultIndex.noteMap.get(e.sourceId), meta: EDGE_TYPE_MAP[e.type] || EDGE_TYPE_MAP.links }))
       .filter((x) => Boolean(x.note));
-  }, [activeNote, vaultIndex]);
+  }, [activeNote, vaultIndex, EDGE_TYPE_MAP]);
 
   const related = useMemo(() => {
     if (!activeNote) return [];
@@ -864,7 +864,7 @@ export function CodexEditor() {
 
                 {(() => {
                   const linkCount = vaultIndex.undirMap.get(activeNote.id)?.size || 0;
-                  const rd = computeStageReadiness(activeNote, linkCount);
+                  const rd = computeStageReadiness(activeNote, linkCount, MATURITY_MAP);
                   const nextColor = rd.nextStage ? MATURITY_MAP[rd.nextStage]?.color : MATURITY_MAP.decree?.color;
                   return (
                     <div

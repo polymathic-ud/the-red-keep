@@ -16,7 +16,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { EDGE_TYPE_MAP, MATURITY_MAP, MATURITY_STAGES } from '../db/schema';
 import { findRelatedNotes, findShortestPath } from '../engine/cognitive';
 import { MarkdownView } from '../engine/markdown';
 import { useVault } from '../state/VaultContext';
@@ -32,6 +31,9 @@ export function ThroneHall() {
     notes,
     domains,
     vaultIndex,
+    maturityStages: MATURITY_STAGES,
+    maturityMap: MATURITY_MAP,
+    edgeTypeMap: EDGE_TYPE_MAP,
     domainFilter,
     areaFilter,
     tagFilter,
@@ -195,7 +197,7 @@ export function ThroneHall() {
     simRef.current.nodes = newNodes;
     simRef.current.nodeById = new Map(newNodes.map((n) => [n.id, n]));
     simRef.current.energy = 1;
-  }, [visibleNotes, domains, domainMap, layoutMode, vaultIndex]);
+  }, [visibleNotes, domains, domainMap, layoutMode, vaultIndex, MATURITY_STAGES, MATURITY_MAP]);
 
   // Resize observer for crisp HiDPI 2D canvas
   useEffect(() => {
@@ -548,7 +550,7 @@ export function ThroneHall() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [viewDim, layoutMode, visibleEdges, hoveredId, selectedId, showLabels, domains, domainFilter, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex]);
+  }, [viewDim, layoutMode, visibleEdges, hoveredId, selectedId, showLabels, domains, domainFilter, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, MATURITY_STAGES, EDGE_TYPE_MAP]);
 
   // Pointer helpers (world <-> screen)
   const toWorld = (clientX, clientY) => {
@@ -674,7 +676,7 @@ export function ThroneHall() {
         };
       })
       .filter((c) => Boolean(c.note));
-  }, [selectedId, vaultIndex]);
+  }, [selectedId, vaultIndex, EDGE_TYPE_MAP]);
 
   const selectedRelated = useMemo(() => {
     if (!selectedId) return [];
@@ -693,6 +695,8 @@ export function ThroneHall() {
           domains={domains}
           domainMap={domainMap}
           vaultIndex={vaultIndex}
+          maturityMap={MATURITY_MAP}
+          edgeTypeMap={EDGE_TYPE_MAP}
           selectedId={selectedId}
           threadDepth={threadDepth}
           onSelectId={setSelectedId}

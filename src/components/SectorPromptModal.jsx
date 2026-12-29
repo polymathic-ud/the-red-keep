@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { FolderPlus, Layers, Sparkles, X } from 'lucide-react';
-import { MATURITY_MAP } from '../db/schema';
 import { useVault } from '../state/VaultContext';
 
 const SECTOR_COLORS = ['#7b97ab', '#c89b5a', '#6e9a82', '#c95c48', '#a38976', '#8fa399', '#9a84b8', '#c46c64'];
@@ -14,6 +13,7 @@ export function SectorPromptModal() {
   const {
     pendingSectorPrompts,
     domains,
+    maturityMap: MATURITY_MAP,
     resolveSectorPrompt,
     dismissSectorPrompt,
   } = useVault();

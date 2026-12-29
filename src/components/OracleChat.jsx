@@ -8,7 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { EDGE_TYPE_MAP, formatRelativeTime } from '../db/schema';
+import { formatRelativeTime } from '../db/schema';
 import { loadAIConfig } from '../engine/councilEngine';
 import { MarkdownView } from '../engine/markdown';
 import { askOracle } from '../engine/oracleEngine';
@@ -33,6 +33,7 @@ export function OracleChat() {
     notes,
     domains,
     vaultIndex,
+    edgeTypeMap: EDGE_TYPE_MAP,
     oracleThreads,
     activeOracleId,
     setActiveOracleId,

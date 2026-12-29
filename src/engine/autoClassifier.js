@@ -252,7 +252,8 @@ export function classifyStageOnUpload(doc) {
 /**
  * Evaluates live progression readiness so Idea -> Note -> Brief -> Final has real workflow utility.
  */
-export function computeStageReadiness(note, linkCount = 0) {
+export function computeStageReadiness(note, linkCount = 0, stageMap = null) {
+  const lbl = (id, fallback) => stageMap?.[id]?.label || fallback;
   const text = String(note?.content || '');
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   const headings = (text.match(/^#{1,3}\s+/gm) || []).length;
@@ -260,48 +261,54 @@ export function computeStageReadiness(note, linkCount = 0) {
   const stage = note?.maturity || 'whisper';
 
   if (stage === 'whisper') {
+    const cur = lbl('whisper', 'Idea');
+    const nxt = lbl('scroll', 'Note');
     const ready = words >= 80 || hasSource || linkCount >= 1;
     const pct = Math.min(100, Math.round(((words >= 80 ? 1 : words / 80) + (hasSource || linkCount >= 1 ? 1 : 0)) * 50));
     return {
-      current: 'Idea',
+      current: cur,
       nextStage: 'scroll',
-      nextLabel: 'Note',
+      nextLabel: nxt,
       ready,
       progressPct: pct,
-      hint: ready ? 'Ready to promote → Note' : 'Add ~80 words or a citation/link → Note',
+      hint: ready ? `Ready to promote → ${nxt}` : `Add ~80 words or a citation/link → ${nxt}`,
     };
   }
   if (stage === 'scroll') {
+    const cur = lbl('scroll', 'Note');
+    const nxt = lbl('tome', 'Brief');
     const ready = (headings >= 2 || words >= 180) && linkCount >= 1;
     const score = (headings >= 2 || words >= 180 ? 50 : 20) + (linkCount >= 1 ? 50 : 0);
     return {
-      current: 'Note',
+      current: cur,
       nextStage: 'tome',
-      nextLabel: 'Brief',
+      nextLabel: nxt,
       ready,
       progressPct: Math.min(100, score),
-      hint: ready ? 'Ready to promote → Brief' : 'Add headings/distillation + 1 link → Brief',
+      hint: ready ? `Ready to promote → ${nxt}` : `Add headings/distillation + 1 link → ${nxt}`,
     };
   }
   if (stage === 'tome') {
+    const cur = lbl('tome', 'Brief');
+    const nxt = lbl('decree', 'Final');
     const ready = linkCount >= 2 && (hasSource || headings >= 3) && words >= 150;
     const pts = (linkCount >= 2 ? 35 : linkCount * 15) + (hasSource || headings >= 3 ? 35 : 10) + (words >= 150 ? 30 : Math.round(words / 5));
     return {
-      current: 'Brief',
+      current: cur,
       nextStage: 'decree',
-      nextLabel: 'Final',
+      nextLabel: nxt,
       ready,
       progressPct: Math.min(100, pts),
-      hint: ready ? 'Ready to promote → Final' : 'Needs 2+ links, source/structure & synthesis → Final',
+      hint: ready ? `Ready to promote → ${nxt}` : `Needs 2+ links, source/structure & synthesis → ${nxt}`,
     };
   }
   return {
-    current: 'Final',
+    current: lbl('decree', 'Final'),
     nextStage: null,
     nextLabel: null,
     ready: true,
     progressPct: 100,
-    hint: 'Finished thesis / final authority',
+    hint: `Finished ${lbl('decree', 'Final').toLowerCase()} / authority`,
   };
 }
 

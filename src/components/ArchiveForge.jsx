@@ -11,7 +11,7 @@ import {
   Trash2,
   Unlink,
 } from 'lucide-react';
-import { countWords, EDGE_TYPE_MAP, formatRelativeTime, MATURITY_MAP, MATURITY_STAGES, stripMarkdownExcerpt } from '../db/schema';
+import { countWords, formatRelativeTime, stripMarkdownExcerpt } from '../db/schema';
 import { getLastBackupAt } from '../db/vaultIO';
 import { computeStageReadiness } from '../engine/autoClassifier';
 import { useVault } from '../state/VaultContext';
@@ -98,6 +98,9 @@ export function ArchiveForge() {
     domains,
     attachmentMeta,
     vaultIndex,
+    maturityStages: MATURITY_STAGES,
+    maturityMap: MATURITY_MAP,
+    edgeTypeMap: EDGE_TYPE_MAP,
     openNote,
     openOrForgeByTitle,
     updateNote,
@@ -751,7 +754,7 @@ export function ArchiveForge() {
             {MATURITY_STAGES.map((stage, stageIdx) => {
               const items = byStage[stage.id] || [];
               const readyCount = stageIdx < MATURITY_STAGES.length - 1
-                ? items.filter((n) => computeStageReadiness(n, vaultIndex.undirMap.get(n.id)?.size || 0).ready).length
+                ? items.filter((n) => computeStageReadiness(n, vaultIndex.undirMap.get(n.id)?.size || 0, MATURITY_MAP).ready).length
                 : 0;
               return (
                 <div key={stage.id} className="rk-kanban-col">
@@ -785,7 +788,7 @@ export function ArchiveForge() {
                     items.map((n) => {
                       const dom = domainMap.get(n.domainId);
                       const deg = vaultIndex.undirMap.get(n.id)?.size || 0;
-                      const rd = computeStageReadiness(n, deg);
+                      const rd = computeStageReadiness(n, deg, MATURITY_MAP);
                       return (
                         <div key={n.id} className="rk-kanban-card">
                           <button

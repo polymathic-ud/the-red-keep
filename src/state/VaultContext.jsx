@@ -1,5 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createId, DEFAULT_DOMAINS, LEGACY_GOT_DOMAIN_RENAMES, todayChronicleTitle } from '../db/schema';
+import {
+  COUNCIL_SEATS,
+  createId,
+  DEFAULT_DOMAINS,
+  EDGE_TYPES,
+  LEGACY_GOT_DOMAIN_RENAMES,
+  MATURITY_STAGES,
+  todayChronicleTitle,
+} from '../db/schema';
 import { buildSeedVault } from '../db/seedVault';
 import {
   deleteAttachmentsForNote,
@@ -30,6 +38,30 @@ import { buildVaultIndex } from '../engine/cognitive';
 import { buildAttachmentRecord, ingestFiles, MAX_ATTACHMENT_BYTES } from '../engine/documentImporter';
 import { extractInlineTags, removeInlineTag, replaceInlineTag, sanitizeTag } from '../engine/wikilinkParser';
 
+const LABEL_OVERRIDES_KEY = 'rk_custom_labels';
+
+function loadLabelOverrides() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LABEL_OVERRIDES_KEY) || '{}');
+    return {
+      stages: parsed?.stages && typeof parsed.stages === 'object' ? parsed.stages : {},
+      edges: parsed?.edges && typeof parsed.edges === 'object' ? parsed.edges : {},
+      seats: parsed?.seats && typeof parsed.seats === 'object' ? parsed.seats : {},
+    };
+  } catch {
+    return { stages: {}, edges: {}, seats: {} };
+  }
+}
+
+function saveLabelOverrides(next) {
+  try {
+    localStorage.setItem(LABEL_OVERRIDES_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
 const VaultContext = createContext(null);
 
 export function VaultProvider({ children }) {
@@ -44,6 +76,7 @@ export function VaultProvider({ children }) {
   const [oracleThreads, setOracleThreads] = useState([]);
   const [autoWeaveCfg, setAutoWeaveCfg] = useState(() => loadAutoWeaveConfig());
   const [autoTagCfg, setAutoTagCfg] = useState(() => loadAutoTagConfig());
+  const [labelOverrides, setLabelOverrides] = useState(() => loadLabelOverrides());
 
   // Navigation & UI state
   const [activeView, setActiveView] = useState('throne'); // throne | codex | oracle | council | wartable | archive
@@ -56,7 +89,8 @@ export function VaultProvider({ children }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState('vault'); // vault | tags | domains | trash | ai
+  const [settingsTab, setSettingsTab] = useState('vault'); // vault | tags | domains | labels | trash | ai
+  const [settingsFocusDomainId, setSettingsFocusDomainId] = useState(null);
   const [zenMode, setZenMode] = useState(false);
   const [toast, setToast] = useState(null);
   const [activeCouncilId, setActiveCouncilId] = useState(null);
@@ -69,8 +103,9 @@ export function VaultProvider({ children }) {
     setAreaFilter(null);
   }, []);
 
-  const openSettings = useCallback((tab = 'vault') => {
+  const openSettings = useCallback((tab = 'vault', focusDomainId = null) => {
     setSettingsTab(tab);
+    setSettingsFocusDomainId(focusDomainId);
     setSettingsOpen(true);
   }, []);
 
@@ -1236,6 +1271,87 @@ export function VaultProvider({ children }) {
     showToast('Restored starter Red Keep archive');
   }, [replaceVaultFromSnapshot, showToast]);
 
+  const maturityStages = useMemo(
+    () => MATURITY_STAGES.map((s) => ({ ...s, ...(labelOverrides.stages?.[s.id] || {}) })),
+    [labelOverrides.stages]
+  );
+  const maturityMap = useMemo(
+    () => Object.fromEntries(maturityStages.map((s) => [s.id, s])),
+    [maturityStages]
+  );
+
+  const edgeTypes = useMemo(
+    () => EDGE_TYPES.map((e) => ({ ...e, ...(labelOverrides.edges?.[e.id] || {}) })),
+    [labelOverrides.edges]
+  );
+  const edgeTypeMap = useMemo(
+    () => Object.fromEntries(edgeTypes.map((e) => [e.id, e])),
+    [edgeTypes]
+  );
+
+  const councilSeats = useMemo(
+    () => COUNCIL_SEATS.map((s) => ({ ...s, ...(labelOverrides.seats?.[s.id] || {}) })),
+    [labelOverrides.seats]
+  );
+  const councilSeatMap = useMemo(
+    () => Object.fromEntries(councilSeats.map((s) => [s.id, s])),
+    [councilSeats]
+  );
+
+  const updateLabelOverride = useCallback((category, id, patch) => {
+    setLabelOverrides((prev) => {
+      const group = prev[category] || {};
+      const next = {
+        ...prev,
+        [category]: {
+          ...group,
+          [id]: { ...(group[id] || {}), ...patch },
+        },
+      };
+      return saveLabelOverrides(next);
+    });
+  }, []);
+
+  const resetLabelOverrides = useCallback((category = null) => {
+    setLabelOverrides((prev) => {
+      const next = category
+        ? { ...prev, [category]: {} }
+        : { stages: {}, edges: {}, seats: {} };
+      return saveLabelOverrides(next);
+    });
+    showToast(category ? `Reset ${category} labels to defaults` : 'Reset all custom labels to defaults');
+  }, [showToast]);
+
+  const createGlobalTag = useCallback(async (rawTag) => {
+    const clean = sanitizeTag(rawTag);
+    if (!clean || clean.length < 2) {
+      showToast('Enter at least 2 characters for a tag', 'warn');
+      return { tag: null, matchedCount: 0 };
+    }
+    const matchedIds = findNotesMatchingNewTag(clean, notesRef.current, null);
+    if (!matchedIds.length) {
+      showToast(`No notes matched #${clean} strongly enough — add it directly inside any note`, 'warn');
+      return { tag: clean, matchedCount: 0 };
+    }
+    const matchSet = new Set(matchedIds);
+    const updatedNotes = [];
+    const nextNotes = notesRef.current.map((n) => {
+      if (!matchSet.has(n.id)) return n;
+      const curr = Array.isArray(n.tags) ? n.tags : [];
+      if (curr.some((t) => sanitizeTag(t) === clean)) return n;
+      const next = { ...n, tags: [...curr, clean], updatedAt: Date.now() };
+      updatedNotes.push(next);
+      return next;
+    });
+    if (updatedNotes.length) {
+      notesRef.current = nextNotes;
+      setNotes(nextNotes);
+      for (const u of updatedNotes) await putRecord('notes', u);
+      showToast(`Created #${clean} and applied to ${updatedNotes.length} matching note${updatedNotes.length === 1 ? '' : 's'}`);
+    }
+    return { tag: clean, matchedCount: updatedNotes.length };
+  }, [showToast]);
+
   const summonRandomNote = useCallback(() => {
     if (!notes.length) return;
     const picked = notes[Math.floor(Math.random() * notes.length)];
@@ -1256,6 +1372,15 @@ export function VaultProvider({ children }) {
     trash,
     autoWeaveCfg,
     autoTagCfg,
+    maturityStages,
+    maturityMap,
+    edgeTypes,
+    edgeTypeMap,
+    councilSeats,
+    councilSeatMap,
+    labelOverrides,
+    updateLabelOverride,
+    resetLabelOverrides,
     vaultIndex,
     allTags,
     activeView,
@@ -1282,6 +1407,8 @@ export function VaultProvider({ children }) {
     setSettingsOpen,
     settingsTab,
     setSettingsTab,
+    settingsFocusDomainId,
+    setSettingsFocusDomainId,
     openSettings,
     zenMode,
     setZenMode,
@@ -1300,6 +1427,7 @@ export function VaultProvider({ children }) {
     restoreFromTrash,
     deleteTrashForever,
     emptyTrash,
+    createGlobalTag,
     renameTagGlobally,
     deleteTagGlobally,
     openNote,

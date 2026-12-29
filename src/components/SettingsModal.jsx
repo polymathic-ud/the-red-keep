@@ -40,10 +40,18 @@ export function SettingsModal() {
     updateAutoTagConfig,
     autoWeaveVault,
     pruneAutoEdges,
+    maturityStages,
+    edgeTypes,
+    councilSeats,
+    labelOverrides,
+    updateLabelOverride,
+    resetLabelOverrides,
     settingsOpen,
     setSettingsOpen,
     settingsTab,
     setSettingsTab,
+    settingsFocusDomainId,
+    setSettingsFocusDomainId,
     setActiveView,
     setTagFilter,
     saveDomain,
@@ -51,6 +59,7 @@ export function SettingsModal() {
     addAreaToDomain,
     renameAreaInDomain,
     deleteAreaFromDomain,
+    createGlobalTag,
     renameTagGlobally,
     deleteTagGlobally,
     restoreFromTrash,
@@ -67,7 +76,10 @@ export function SettingsModal() {
 
   const [newDomName, setNewDomName] = useState('');
   const [newDomSub, setNewDomSub] = useState('');
+  const [newDomDesc, setNewDomDesc] = useState('');
   const [newDomColor, setNewDomColor] = useState(PRESET_COLORS[0]);
+  const [editingDomId, setEditingDomId] = useState(null);
+  const [editingDomDraft, setEditingDomDraft] = useState({ name: '', subtitle: '', description: '', color: PRESET_COLORS[0] });
   const [areaDrafts, setAreaDrafts] = useState({});
   const [editingArea, setEditingArea] = useState(null); // { domId, name }
   const [editingAreaDraft, setEditingAreaDraft] = useState('');
@@ -81,8 +93,49 @@ export function SettingsModal() {
 
   // Tag Manager state
   const [tagSearch, setTagSearch] = useState('');
+  const [newTagDraft, setNewTagDraft] = useState('');
   const [editingTag, setEditingTag] = useState(null);
   const [editingTagDraft, setEditingTagDraft] = useState('');
+
+  React.useEffect(() => {
+    if (!settingsOpen || settingsTab !== 'domains' || !settingsFocusDomainId) return;
+    const target = domains.find((d) => d.id === settingsFocusDomainId);
+    if (target) {
+      setEditingDomId(target.id);
+      setEditingDomDraft({
+        name: target.name || '',
+        subtitle: target.subtitle || '',
+        description: target.description || '',
+        color: target.color || PRESET_COLORS[0],
+      });
+    }
+    setSettingsFocusDomainId(null);
+  }, [settingsOpen, settingsTab, settingsFocusDomainId, domains, setSettingsFocusDomainId]);
+
+  const startEditDomain = (d) => {
+    setEditingDomId(d.id);
+    setEditingDomDraft({
+      name: d.name || '',
+      subtitle: d.subtitle || '',
+      description: d.description || '',
+      color: d.color || PRESET_COLORS[0],
+    });
+  };
+
+  const commitEditDomain = async (e, dom) => {
+    e.preventDefault();
+    const cleanName = editingDomDraft.name.trim();
+    if (!cleanName) return;
+    await saveDomain({
+      ...dom,
+      name: cleanName,
+      subtitle: editingDomDraft.subtitle.trim() || 'Custom Sector',
+      description: editingDomDraft.description.trim(),
+      color: editingDomDraft.color || dom.color,
+    });
+    setEditingDomId(null);
+    showToast(`Updated sector «${cleanName}»`);
+  };
 
   const fileInputRef = useRef(null);
   const jsonInputRef = useRef(null);
@@ -164,13 +217,15 @@ export function SettingsModal() {
     const angle = Math.round((domains.length * 52) % 360) - 90;
     await saveDomain({
       name: newDomName.trim(),
-      subtitle: newDomSub.trim() || 'Custom Wing',
+      subtitle: newDomSub.trim() || 'Custom Sector',
+      description: newDomDesc.trim(),
       color: newDomColor,
       angle,
     });
     setNewDomName('');
     setNewDomSub('');
-    showToast('Added new Chamber Wing');
+    setNewDomDesc('');
+    showToast('Added new Sector');
   };
 
   const handleSaveAI = (e) => {
@@ -185,13 +240,13 @@ export function SettingsModal() {
         className="rk-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Keep Settings and Vault I/O"
-        style={{ width: 690 }}
+        aria-label="Settings and Vault I/O"
+        style={{ width: 730 }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="rk-modal-header">
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 14, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-            Keep Settings, Sigils &amp; Vault I/O
+            Settings, Labels &amp; Backups
           </div>
           <button type="button" className="rk-btn-icon" onClick={() => setSettingsOpen(false)}>
             <X size={15} />
@@ -202,11 +257,14 @@ export function SettingsModal() {
           <button type="button" className={tab === 'vault' ? 'active' : ''} onClick={() => setTab('vault')}>
             Uploads &amp; Backups
           </button>
+          <button type="button" className={tab === 'domains' ? 'active' : ''} onClick={() => setTab('domains')}>
+            Sectors ({domains.length})
+          </button>
           <button type="button" className={tab === 'tags' ? 'active' : ''} onClick={() => setTab('tags')}>
             Tags ({allTags.length})
           </button>
-          <button type="button" className={tab === 'domains' ? 'active' : ''} onClick={() => setTab('domains')}>
-            Rooms ({domains.length})
+          <button type="button" className={tab === 'labels' ? 'active' : ''} onClick={() => setTab('labels')}>
+            Labels
           </button>
           <button type="button" className={tab === 'trash' ? 'active' : ''} onClick={() => setTab('trash')}>
             Trash ({trash.length})
@@ -491,14 +549,39 @@ export function SettingsModal() {
           {tab === 'tags' && (
             <>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Rename, merge, or delete any Sigil (<code>#tag</code>) across <strong>every Scroll</strong>—updating both metadata tags and inline <code>#tags</code> inside your writing (code blocks untouched). Renaming a tag to one that already exists cleanly merges them.
+                Create, rename, merge, or delete any <code>#tag</code> across <strong>every note</strong>—updating both metadata tags and inline <code>#tags</code> (code blocks untouched). Renaming a tag to one that already exists cleanly merges them.
               </div>
+
+              <form
+                style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const draft = newTagDraft.trim();
+                  if (!draft) return;
+                  await createGlobalTag(draft);
+                  setNewTagDraft('');
+                }}
+              >
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Hash size={13.5} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--bronze)' }} />
+                  <input
+                    type="text"
+                    placeholder="Create new tag & auto-apply to matching notes…"
+                    value={newTagDraft}
+                    onChange={(e) => setNewTagDraft(e.target.value)}
+                    style={{ width: '100%', paddingLeft: 28, fontFamily: 'var(--font-mono)', fontSize: 12.5 }}
+                  />
+                </div>
+                <button type="submit" className="rk-btn rk-btn-bronze" style={{ flexShrink: 0 }}>
+                  <Plus size={13} /> Add &amp; Scan
+                </button>
+              </form>
 
               <div style={{ position: 'relative' }}>
                 <Search size={13.5} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-faint)' }} />
                 <input
                   type="text"
-                  placeholder="Filter Sigils…"
+                  placeholder="Filter tags…"
                   value={tagSearch}
                   onChange={(e) => setTagSearch(e.target.value)}
                   style={{ width: '100%', paddingLeft: 30 }}
@@ -507,7 +590,7 @@ export function SettingsModal() {
 
               {filteredTags.length === 0 ? (
                 <div className="rk-empty" style={{ padding: 24, fontSize: 12.5 }}>
-                  No Sigils match.
+                  No tags match.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 340, overflowY: 'auto', paddingRight: 2 }}>
@@ -680,30 +763,108 @@ export function SettingsModal() {
           {tab === 'domains' && (
             <>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Organize your vault into <strong>Rooms</strong>, and divide each Room into neat <strong>Areas</strong> (subgroups) to keep large topics tidy. Removing an Area keeps all Scrolls safely inside their Room.
+                Edit any <strong>Sector</strong>’s name, subtitle, description, or color—and organize each Sector into neat <strong>Areas</strong> (subgroups). Removing an Area keeps all notes safely inside their Sector.
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                 {domains.map((d) => {
                   const areas = Array.isArray(d.areas) ? d.areas : [];
+                  const isEditingDom = editingDomId === d.id;
                   return (
                     <div key={d.id} className="rk-panel-card" style={{ padding: 12, gap: 9 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                          <span className="rk-domain-dot" style={{ background: d.color, width: 10, height: 10 }} />
-                          <div>
-                            <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>{d.name}</div>
-                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{d.subtitle}</div>
+                      {isEditingDom ? (
+                        <form onSubmit={(e) => commitEditDomain(e, d)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <input
+                              type="text"
+                              autoFocus
+                              placeholder="Sector name…"
+                              value={editingDomDraft.name}
+                              onChange={(e) => setEditingDomDraft((p) => ({ ...p, name: e.target.value }))}
+                              style={{ fontSize: 12.5 }}
+                            />
+                            <input
+                              type="text"
+                              placeholder="Subtitle / focus…"
+                              value={editingDomDraft.subtitle}
+                              onChange={(e) => setEditingDomDraft((p) => ({ ...p, subtitle: e.target.value }))}
+                              style={{ fontSize: 12.5 }}
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            placeholder="Description (used by auto-sort classifier)…"
+                            value={editingDomDraft.description}
+                            onChange={(e) => setEditingDomDraft((p) => ({ ...p, description: e.target.value }))}
+                            style={{ fontSize: 12 }}
+                          />
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                              {PRESET_COLORS.map((c) => (
+                                <button
+                                  key={c}
+                                  type="button"
+                                  onClick={() => setEditingDomDraft((p) => ({ ...p, color: c }))}
+                                  style={{
+                                    width: 18,
+                                    height: 18,
+                                    borderRadius: '50%',
+                                    background: c,
+                                    border: editingDomDraft.color === c ? '2px solid #fff' : '2px solid transparent',
+                                    cursor: 'pointer',
+                                  }}
+                                />
+                              ))}
+                              <input
+                                type="color"
+                                value={editingDomDraft.color || '#c89b5a'}
+                                onChange={(e) => setEditingDomDraft((p) => ({ ...p, color: e.target.value }))}
+                                title="Custom color"
+                                style={{ width: 24, height: 22, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button type="button" className="rk-btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => setEditingDomId(null)}>
+                                Cancel
+                              </button>
+                              <button type="submit" className="rk-btn rk-btn-bronze" style={{ padding: '4px 9px', fontSize: 11.5 }}>
+                                <Check size={12} /> Save
+                              </button>
+                            </div>
+                          </div>
+                        </form>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                            <span className="rk-domain-dot" style={{ background: d.color, width: 10, height: 10, flexShrink: 0 }} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: 13.5, fontWeight: 500, color: 'var(--text-primary)' }}>{d.name}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                {d.subtitle}
+                                {d.description ? ` · ${d.description}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className="rk-btn"
+                              style={{ padding: '3px 8px', fontSize: 11 }}
+                              title={`Edit ${d.name}`}
+                              onClick={() => startEditDomain(d)}
+                            >
+                              <Pencil size={11} /> Edit
+                            </button>
+                            {domains.length > 1 && (
+                              <button type="button" className="rk-btn-icon" title={`Remove ${d.name}`} style={{ color: '#c46c64' }} onClick={() => deleteDomain(d.id)}>
+                                <Trash2 size={13.5} />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        {domains.length > 1 && (
-                          <button type="button" className="rk-btn-icon" title={`Remove ${d.name}`} style={{ color: '#c46c64' }} onClick={() => deleteDomain(d.id)}>
-                            <Trash2 size={13.5} />
-                          </button>
-                        )}
-                      </div>
+                      )}
 
-                      {/* Areas inside this Room */}
+                      {/* Areas inside this Sector */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingLeft: 19 }}>
                         {areas.length === 0 && (
                           <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>No areas yet</span>
@@ -784,13 +945,14 @@ export function SettingsModal() {
               </div>
 
               <form onSubmit={handleAddDomain} className="rk-panel-card" style={{ padding: 14 }}>
-                <div className="rk-section-title">Create New Room</div>
+                <div className="rk-section-title">Create New Sector</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <input type="text" placeholder="Room name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
+                  <input type="text" placeholder="Sector name…" value={newDomName} onChange={(e) => setNewDomName(e.target.value)} />
                   <input type="text" placeholder="Subtitle / focus…" value={newDomSub} onChange={(e) => setNewDomSub(e.target.value)} />
                 </div>
+                <input type="text" placeholder="Optional description (helps auto-sort match files accurately)…" value={newDomDesc} onChange={(e) => setNewDomDesc(e.target.value)} style={{ fontSize: 12 }} />
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     {PRESET_COLORS.map((c) => (
                       <button
                         key={c}
@@ -802,15 +964,178 @@ export function SettingsModal() {
                           borderRadius: '50%',
                           background: c,
                           border: newDomColor === c ? '2px solid #fff' : '2px solid transparent',
+                          cursor: 'pointer',
                         }}
                       />
                     ))}
+                    <input
+                      type="color"
+                      value={newDomColor}
+                      onChange={(e) => setNewDomColor(e.target.value)}
+                      title="Custom color"
+                      style={{ width: 24, height: 22, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                    />
                   </div>
                   <button type="submit" className="rk-btn rk-btn-bronze">
-                    <Plus size={13} /> Add Room
+                    <Plus size={13} /> Add Sector
                   </button>
                 </div>
               </form>
+            </>
+          )}
+
+          {tab === 'labels' && (
+            <>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                Customize every built-in designation across the app—<strong>Stages</strong>, <strong>Link Types</strong>, and <strong>Debate Roles</strong>. Changes apply immediately everywhere and never break existing notes or links.
+              </div>
+
+              {/* 1. Stages */}
+              <div className="rk-panel-card" style={{ padding: 14, gap: 10 }}>
+                <div className="rk-section-title">
+                  <span>Note Stages</span>
+                  {Object.keys(labelOverrides?.stages || {}).length > 0 && (
+                    <button type="button" className="rk-chip" style={{ fontSize: 10 }} onClick={() => resetLabelOverrides('stages')}>
+                      <RotateCcw size={10} /> Reset Stages
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {maturityStages.map((st) => (
+                    <div key={st.id} style={{ display: 'grid', gridTemplateColumns: '28px 110px 95px 1fr', gap: 7, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        value={st.color}
+                        title={`${st.label} color`}
+                        onChange={(e) => updateLabelOverride('stages', st.id, { color: e.target.value })}
+                        style={{ width: 26, height: 26, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Stage label for ${st.id}`}
+                        value={st.label}
+                        placeholder="Label"
+                        onChange={(e) => updateLabelOverride('stages', st.id, { label: e.target.value })}
+                        style={{ fontSize: 12 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Stage sublabel for ${st.id}`}
+                        value={st.sublabel}
+                        placeholder="Sublabel"
+                        onChange={(e) => updateLabelOverride('stages', st.id, { sublabel: e.target.value })}
+                        style={{ fontSize: 12 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Stage description for ${st.id}`}
+                        value={st.description}
+                        placeholder="Description"
+                        onChange={(e) => updateLabelOverride('stages', st.id, { description: e.target.value })}
+                        style={{ fontSize: 11.5 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 2. Link / Relationship Types */}
+              <div className="rk-panel-card" style={{ padding: 14, gap: 10 }}>
+                <div className="rk-section-title">
+                  <span>Link Types</span>
+                  {Object.keys(labelOverrides?.edges || {}).length > 0 && (
+                    <button type="button" className="rk-chip" style={{ fontSize: 10 }} onClick={() => resetLabelOverrides('edges')}>
+                      <RotateCcw size={10} /> Reset Links
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {edgeTypes.map((et) => (
+                    <div key={et.id} style={{ display: 'grid', gridTemplateColumns: '28px 125px 1fr 1fr', gap: 7, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        value={et.color}
+                        title={`${et.label} color`}
+                        onChange={(e) => updateLabelOverride('edges', et.id, { color: e.target.value })}
+                        style={{ width: 26, height: 26, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Link label for ${et.id}`}
+                        value={et.label}
+                        placeholder="Label"
+                        onChange={(e) => updateLabelOverride('edges', et.id, { label: e.target.value })}
+                        style={{ fontSize: 12 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Link verb for ${et.id}`}
+                        value={et.verb}
+                        placeholder="Forward verb"
+                        onChange={(e) => updateLabelOverride('edges', et.id, { verb: e.target.value })}
+                        style={{ fontSize: 11.5 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Link inverse verb for ${et.id}`}
+                        value={et.inverseVerb}
+                        placeholder="Inverse verb"
+                        onChange={(e) => updateLabelOverride('edges', et.id, { inverseVerb: e.target.value })}
+                        style={{ fontSize: 11.5 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Debate / Angle Roles */}
+              <div className="rk-panel-card" style={{ padding: 14, gap: 10 }}>
+                <div className="rk-section-title">
+                  <span>Debate &amp; Angle Roles (6 Angles)</span>
+                  {Object.keys(labelOverrides?.seats || {}).length > 0 && (
+                    <button type="button" className="rk-chip" style={{ fontSize: 10 }} onClick={() => resetLabelOverrides('seats')}>
+                      <RotateCcw size={10} /> Reset Roles
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {councilSeats.map((s) => (
+                    <div key={s.id} style={{ display: 'grid', gridTemplateColumns: '28px 135px 140px 1fr', gap: 7, alignItems: 'center' }}>
+                      <input
+                        type="color"
+                        value={s.color}
+                        title={`${s.title} color`}
+                        onChange={(e) => updateLabelOverride('seats', s.id, { color: e.target.value })}
+                        style={{ width: 26, height: 26, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Role title for ${s.id}`}
+                        value={s.title}
+                        placeholder="Title"
+                        onChange={(e) => updateLabelOverride('seats', s.id, { title: e.target.value })}
+                        style={{ fontSize: 12 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Role lens for ${s.id}`}
+                        value={s.lens}
+                        placeholder="Lens"
+                        onChange={(e) => updateLabelOverride('seats', s.id, { lens: e.target.value })}
+                        style={{ fontSize: 11.5 }}
+                      />
+                      <input
+                        type="text"
+                        aria-label={`Role summary for ${s.id}`}
+                        value={s.summary}
+                        placeholder="Summary"
+                        onChange={(e) => updateLabelOverride('seats', s.id, { summary: e.target.value })}
+                        style={{ fontSize: 11.5 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
             </>
           )}
 

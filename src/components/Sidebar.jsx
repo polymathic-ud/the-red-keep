@@ -222,6 +222,15 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
                     </span>
                     <span className="rk-nav-count">{domainCounts.get(dom.id) || 0}</span>
                   </button>
+                  <button
+                    type="button"
+                    className="rk-nav-icon-action"
+                    style={{ width: 18, height: 18, opacity: 0.55, flexShrink: 0 }}
+                    title={`Edit ${dom.name}`}
+                    onClick={() => openSettings('domains', dom.id)}
+                  >
+                    <Pencil size={9.5} />
+                  </button>
                 </div>
 
                 {isExpanded && (

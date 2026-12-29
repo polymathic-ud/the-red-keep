@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { EDGE_TYPE_MAP, MATURITY_MAP } from '../db/schema';
+import { EDGE_TYPE_MAP as DEFAULT_EDGE_TYPE_MAP, MATURITY_MAP as DEFAULT_MATURITY_MAP } from '../db/schema';
 import { buildRedKeepHall, createHallEnvironment } from '../engine/redKeepScene';
 
 const COSMIC_CENTER_Z = -2.5;
@@ -45,6 +45,8 @@ export function ThroneHall3D({
   domains,
   domainMap,
   vaultIndex,
+  maturityMap: MATURITY_MAP = DEFAULT_MATURITY_MAP,
+  edgeTypeMap: EDGE_TYPE_MAP = DEFAULT_EDGE_TYPE_MAP,
   selectedId,
   threadDepth = 1,
   onSelectId,

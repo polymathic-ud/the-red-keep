@@ -14,7 +14,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { COUNCIL_SEATS, formatRelativeTime } from '../db/schema';
+import { formatRelativeTime } from '../db/schema';
 import {
   buildCouncilPrompts,
   compileLocalSynthesis,
@@ -386,6 +386,7 @@ export function SmallCouncil() {
     notes,
     domains,
     council,
+    councilSeats: COUNCIL_SEATS,
     vaultIndex,
     activeCouncilId,
     setActiveCouncilId,

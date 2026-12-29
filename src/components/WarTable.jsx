@@ -17,7 +17,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { createId, EDGE_TYPE_MAP, EDGE_TYPES, stripMarkdownExcerpt } from '../db/schema';
+import { createId, stripMarkdownExcerpt } from '../db/schema';
 import { useVault } from '../state/VaultContext';
 
 const CARD_KINDS = [
@@ -39,6 +39,8 @@ export function WarTable() {
     domains,
     maps,
     vaultIndex,
+    edgeTypes: EDGE_TYPES,
+    edgeTypeMap: EDGE_TYPE_MAP,
     activeMapId,
     setActiveMapId,
     saveMap,
