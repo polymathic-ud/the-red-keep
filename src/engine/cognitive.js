@@ -280,13 +280,13 @@ export function findRelatedNotes(noteId, notes, index, limit = 6) {
   const target = index.noteMap.get(noteId);
   if (!target) return [];
   const connected = index.undirMap.get(noteId) || new Set();
-  const targetTags = new Set((target.tags || []).map((t) => t.toLowerCase()));
+  const targetTags = new Set((Array.isArray(target.tags) ? target.tags : []).map((t) => String(t || '').toLowerCase()).filter(Boolean));
 
   const scored = [];
   for (const other of notes) {
-    if (other.id === noteId) continue;
+    if (!other || other.id === noteId) continue;
     const sem = cosineSimilarity(noteId, other.id, index);
-    const otherTags = new Set((other.tags || []).map((t) => t.toLowerCase()));
+    const otherTags = new Set((Array.isArray(other.tags) ? other.tags : []).map((t) => String(t || '').toLowerCase()).filter(Boolean));
     let sharedTags = 0;
     for (const t of targetTags) if (otherTags.has(t)) sharedTags++;
     const tagScore = targetTags.size + otherTags.size > 0

@@ -373,3 +373,174 @@ export function findNotesMatchingNewTag(rawTag, allNotes = [], excludeNoteId = n
 
   return matchedIds;
 }
+
+/**
+ * Periodic Sort Audit: evaluates every note against all existing Sectors
+ * (using Sector metadata + existing allocations, excluding the note itself
+ * so it never biases its own current Sector). Flags only clear, high-confidence
+ * misplacements and respects previously dismissed decisions.
+ */
+export function auditMisplacedNotes(notes = [], domains = [], dismissedMap = {}, maxItems = 12) {
+  if (!Array.isArray(notes) || !Array.isArray(domains)) return [];
+  if (domains.length < 2 || notes.length < 3) return [];
+
+  const domainById = new Map(domains.map((d) => [d.id, d]));
+
+  // Pre-build token caches & TF per domain/area once for blazing speed across 1000s of notes
+  const docFreq = new Map();
+  const noteTFMap = new Map();
+  const domainRawTF = new Map();
+  const domainAreaTF = new Map();
+
+  for (const dom of domains) {
+    const metaTokens = tokenize(`${dom.name || ''} ${dom.subtitle || ''} ${dom.description || ''} ${(dom.areas || []).join(' ')}`);
+    const tf = buildTF(metaTokens);
+    for (const [t, c] of tf.entries()) tf.set(t, c * 4);
+    domainRawTF.set(dom.id, tf);
+    const aMap = new Map();
+    for (const area of dom.areas || []) {
+      const atf = buildTF(tokenize(area));
+      for (const [t, c] of atf.entries()) atf.set(t, c * 5);
+      aMap.set(area, atf);
+    }
+    domainAreaTF.set(dom.id, aMap);
+  }
+
+  for (const note of notes) {
+    if (!note) continue;
+    const nTitleTok = tokenize(note.title || '');
+    const nBodyTok = tokenize((note.content || '').slice(0, 8000));
+    const tf = new Map();
+    for (const t of nTitleTok) tf.set(t, (tf.get(t) || 0) + 2.5);
+    for (const t of nBodyTok) tf.set(t, (tf.get(t) || 0) + 1);
+    noteTFMap.set(note.id, tf);
+    for (const tok of tf.keys()) docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
+
+    const dtf = domainRawTF.get(note.domainId);
+    if (dtf) {
+      for (const [t, w] of tf.entries()) dtf.set(t, (dtf.get(t) || 0) + w);
+    }
+    if (note.area && domainAreaTF.has(note.domainId)) {
+      const aMap = domainAreaTF.get(note.domainId);
+      if (!aMap.has(note.area)) aMap.set(note.area, new Map());
+      const atf = aMap.get(note.area);
+      for (const [t, w] of tf.entries()) atf.set(t, (atf.get(t) || 0) + w);
+    }
+  }
+  for (const dom of domains) {
+    for (const tok of domainRawTF.get(dom.id).keys()) {
+      docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
+    }
+  }
+
+  const totalDocs = Math.max(1, notes.length + domains.length);
+  const flagged = [];
+
+  for (const note of notes) {
+    if (!note || !domainById.has(note.domainId)) continue;
+    const rawContent = String(note.content || '');
+    const wordCount = rawContent.trim() ? rawContent.trim().split(/\s+/).length : 0;
+    if (wordCount < 12) continue; // skip empty stubs
+
+    const nTF = noteTFMap.get(note.id);
+    if (!nTF || nTF.size < 3) continue;
+    const nVec = toIdfVec(nTF, docFreq, totalDocs);
+    const nTitleLower = String(note.title || '').toLowerCase();
+    const nFullLower = `${nTitleLower}\n${rawContent.slice(0, 12000).toLowerCase()}`;
+
+    const scores = domains.map((dom) => {
+      const dtf = domainRawTF.get(dom.id);
+      let effectiveTF = dtf;
+      // Exclude the note's own contribution from its current Sector so it cannot bias itself
+      if (dom.id === note.domainId) {
+        effectiveTF = new Map(dtf);
+        for (const [t, w] of nTF.entries()) {
+          const rem = (effectiveTF.get(t) || 0) - w;
+          if (rem <= 0) effectiveTF.delete(t);
+          else effectiveTF.set(t, rem);
+        }
+      }
+      const dVec = toIdfVec(effectiveTF, docFreq, totalDocs);
+      let score = cosineMap(nVec.vec, nVec.norm, dVec.vec, dVec.norm);
+
+      const nameToks = tokenize(`${dom.name || ''} ${dom.subtitle || ''}`);
+      for (const nt of nameToks) {
+        const re = new RegExp(`\\b${escapeRe(nt)}\\b`, 'i');
+        if (re.test(nTitleLower)) score += 0.16;
+        else if (re.test(nFullLower)) score += 0.045;
+      }
+
+      let bestArea = '';
+      let bestAreaScore = 0;
+      const aMap = domainAreaTF.get(dom.id);
+      if (aMap) {
+        for (const [areaName, atf] of aMap.entries()) {
+          let effAtf = atf;
+          if (dom.id === note.domainId && note.area === areaName) {
+            effAtf = new Map(atf);
+            for (const [t, w] of nTF.entries()) {
+              const rem = (effAtf.get(t) || 0) - w;
+              if (rem <= 0) effAtf.delete(t);
+              else effAtf.set(t, rem);
+            }
+          }
+          const aVec = toIdfVec(effAtf, docFreq, totalDocs);
+          let aScore = cosineMap(nVec.vec, nVec.norm, aVec.vec, aVec.norm);
+          const areaLower = areaName.toLowerCase();
+          if (areaLower.length >= 3 && nFullLower.includes(areaLower)) aScore += 0.22;
+          if (aScore > bestAreaScore) {
+            bestAreaScore = aScore;
+            bestArea = areaName;
+          }
+        }
+      }
+
+      return {
+        domainId: dom.id,
+        domainName: dom.name,
+        score: Math.min(1, score),
+        bestArea: bestAreaScore >= 0.15 ? bestArea : '',
+      };
+    }).sort((a, b) => b.score - a.score);
+
+    const best = scores[0];
+    const curr = scores.find((s) => s.domainId === note.domainId);
+    if (!best || !curr || best.domainId === note.domainId) continue;
+
+    const margin = best.score - curr.score;
+    const isConfident = best.score >= 0.22 && margin >= 0.11 && best.score >= curr.score * 1.45;
+    if (!isConfident) continue;
+
+    const sig = `${note.domainId}->${best.domainId}`;
+    if (dismissedMap && dismissedMap[note.id] === sig) continue;
+
+    const excerpt = rawContent
+      .replace(/^#+\s.*$/gm, '')
+      .replace(/\[\[([^[\]|]+)(?:\|([^[\]]+))?\]\]/g, (_, t, a) => a || t)
+      .replace(/[*_`~>]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 180);
+
+    flagged.push({
+      noteId: note.id,
+      title: note.title || 'Untitled Note',
+      currentDomainId: note.domainId,
+      currentDomainName: curr.domainName,
+      suggestedDomainId: best.domainId,
+      suggestedDomainName: best.domainName,
+      suggestedArea: best.bestArea || '',
+      currentScore: Number(curr.score.toFixed(3)),
+      suggestedScore: Number(best.score.toFixed(3)),
+      margin: Number(margin.toFixed(3)),
+      maturity: note.maturity || 'whisper',
+      wordCount,
+      excerpt,
+      source: note.source || '',
+      tags: Array.isArray(note.tags) ? note.tags.slice(0, 4) : [],
+      updatedAt: note.updatedAt || 0,
+    });
+  }
+
+  return flagged.sort((a, b) => b.margin - a.margin).slice(0, maxItems);
+}

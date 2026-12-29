@@ -12,24 +12,32 @@ import { resolveNoteByTitleOrAlias } from './wikilinkParser';
 export function MarkdownView({ content, notes = [], onWikilinkClick, onTagClick, compact = false }) {
   const blocks = parseBlocks(String(content || ''));
 
-  const renderInline = (text, keyPrefix = 'in') => {
+  const renderInline = (text, keyPrefix = 'in', depth = 0) => {
+    const safeText = String(text || '');
+    if (depth > 4 || !safeText) return [safeText];
     const nodes = [];
-    // Order matters: code, wikilink, markdown link, bold, italic, strike, tag
-    const tokenRegex = /(`[^`\n]+`)|(\[\[([^[\]|#]+)(?:#([^[\]|]+))?(?:\|([^[\]]+))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(__([^_]+)__)|(~~([^~]+)~~)|(\*([^*\n]+)\*)|((?:^|(?<=[\s(]))#[a-zA-Z][a-zA-Z0-9_/-]{1,40}\b)/g;
+    // Order matters: code, wikilink, markdown link, bold, italic, strike, tag (no lookbehind for full WebKit/Safari compatibility)
+    const tokenRegex = /(`[^`\n]+`)|(\[\[([^[\]|#]+)(?:#([^[\]|]+))?(?:\|([^[\]]+))?\]\])|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*]+)\*\*)|(__([^_]+)__)|(~~([^~]+)~~)|(\*([^*\n]+)\*)|(^|[\s(])(#[a-zA-Z][a-zA-Z0-9_/-]{1,40}\b)/g;
 
     let lastIndex = 0;
     let match;
     let i = 0;
-    while ((match = tokenRegex.exec(text)) !== null) {
+    let guard = 0;
+    while ((match = tokenRegex.exec(safeText)) !== null && guard < 2000) {
+      guard += 1;
+      if (match[0].length === 0) {
+        tokenRegex.lastIndex += 1;
+        continue;
+      }
       if (match.index > lastIndex) {
-        nodes.push(text.slice(lastIndex, match.index));
+        nodes.push(safeText.slice(lastIndex, match.index));
       }
       const key = `${keyPrefix}-${i++}`;
 
       if (match[1]) {
         nodes.push(<code key={key}>{match[1].slice(1, -1)}</code>);
       } else if (match[2]) {
-        const targetTitle = match[3].trim();
+        const targetTitle = (match[3] || '').trim();
         const alias = match[5]?.trim();
         const targetNote = resolveNoteByTitleOrAlias(targetTitle, notes);
         nodes.push(
@@ -37,7 +45,7 @@ export function MarkdownView({ content, notes = [], onWikilinkClick, onTagClick,
             key={key}
             type="button"
             className={`rk-wikilink ${targetNote ? '' : 'broken'}`}
-            title={targetNote ? `Open "${targetNote.title}"` : `Forge new scroll "${targetTitle}"`}
+            title={targetNote ? `Open "${targetNote.title}"` : `Create new note "${targetTitle}"`}
             onClick={(e) => {
               e.stopPropagation();
               onWikilinkClick?.(targetTitle, targetNote);
@@ -53,15 +61,17 @@ export function MarkdownView({ content, notes = [], onWikilinkClick, onTagClick,
           </a>
         );
       } else if (match[9]) {
-        nodes.push(<strong key={key}>{renderInline(match[10], `${key}b`)}</strong>);
+        nodes.push(<strong key={key}>{renderInline(match[10], `${key}b`, depth + 1)}</strong>);
       } else if (match[11]) {
-        nodes.push(<strong key={key}>{renderInline(match[12], `${key}u`)}</strong>);
+        nodes.push(<strong key={key}>{renderInline(match[12], `${key}u`, depth + 1)}</strong>);
       } else if (match[13]) {
-        nodes.push(<del key={key}>{renderInline(match[14], `${key}s`)}</del>);
+        nodes.push(<del key={key}>{renderInline(match[14], `${key}s`, depth + 1)}</del>);
       } else if (match[15]) {
-        nodes.push(<em key={key}>{renderInline(match[16], `${key}i`)}</em>);
-      } else if (match[17]) {
-        const tag = match[17].slice(1);
+        nodes.push(<em key={key}>{renderInline(match[16], `${key}i`, depth + 1)}</em>);
+      } else if (match[18]) {
+        const lead = match[17] || '';
+        const tag = match[18].slice(1);
+        if (lead) nodes.push(lead);
         nodes.push(
           <button
             key={key}
@@ -80,8 +90,8 @@ export function MarkdownView({ content, notes = [], onWikilinkClick, onTagClick,
       lastIndex = match.index + match[0].length;
     }
 
-    if (lastIndex < text.length) {
-      nodes.push(text.slice(lastIndex));
+    if (lastIndex < safeText.length) {
+      nodes.push(safeText.slice(lastIndex));
     }
     return nodes;
   };

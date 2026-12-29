@@ -12,6 +12,8 @@ import { CommandPalette } from './components/CommandPalette';
 import { QuickCapture } from './components/QuickCapture';
 import { SettingsModal } from './components/SettingsModal';
 import { SectorPromptModal } from './components/SectorPromptModal';
+import { MisplacedAuditModal } from './components/MisplacedAuditModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ThroneCrest } from './components/Icons';
 
 function RedKeepShell() {
@@ -44,12 +46,14 @@ function RedKeepShell() {
           }}
         />
         <div className="rk-stage">
-          {activeView === 'throne' && <ThroneHall />}
-          {activeView === 'codex' && <CodexEditor />}
-          {activeView === 'oracle' && <OracleChat />}
-          {activeView === 'council' && <SmallCouncil />}
-          {activeView === 'wartable' && <WarTable />}
-          {activeView === 'archive' && <ArchiveForge />}
+          <ErrorBoundary key={activeView}>
+            {activeView === 'throne' && <ThroneHall />}
+            {activeView === 'codex' && <CodexEditor />}
+            {activeView === 'oracle' && <OracleChat />}
+            {activeView === 'council' && <SmallCouncil />}
+            {activeView === 'wartable' && <WarTable />}
+            {activeView === 'archive' && <ArchiveForge />}
+          </ErrorBoundary>
         </div>
       </div>
 
@@ -57,6 +61,7 @@ function RedKeepShell() {
       <QuickCapture />
       <SettingsModal />
       <SectorPromptModal />
+      <MisplacedAuditModal />
 
       {toast && (
         <div key={toast.id} className="rk-toast" role="status">

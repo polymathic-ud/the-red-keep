@@ -24,6 +24,7 @@ import {
   saveAutoTagConfig,
 } from '../engine/autoTagger';
 import {
+  auditMisplacedNotes,
   classifySectorAndArea,
   classifyStageOnUpload,
   findNotesMatchingNewTag,
@@ -56,6 +57,26 @@ function loadLabelOverrides() {
 function saveLabelOverrides(next) {
   try {
     localStorage.setItem(LABEL_OVERRIDES_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+const SORT_AUDIT_DISMISSED_KEY = 'rk_sort_audit_dismissed';
+
+function loadDismissedAudit() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SORT_AUDIT_DISMISSED_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDismissedAudit(next) {
+  try {
+    localStorage.setItem(SORT_AUDIT_DISMISSED_KEY, JSON.stringify(next));
   } catch {
     // ignore storage quota errors
   }
@@ -97,6 +118,9 @@ export function VaultProvider({ children }) {
   const [activeMapId, setActiveMapId] = useState(null);
   const [activeOracleId, setActiveOracleId] = useState(null);
   const [pendingSectorPrompts, setPendingSectorPrompts] = useState([]);
+  const [misplacedAlerts, setMisplacedAlerts] = useState([]);
+  const [lastSortAuditAt, setLastSortAuditAt] = useState(null);
+  const dismissedAuditRef = useRef(loadDismissedAudit());
 
   const setDomainFilter = useCallback((nextDomId) => {
     setDomainFilterRaw(nextDomId);
@@ -475,10 +499,14 @@ export function VaultProvider({ children }) {
 
   const deleteNote = useCallback(
     async (id) => {
-      const target = notes.find((n) => n.id === id);
-      const removedEdges = edges.filter((e) => e.sourceId === id || e.targetId === id);
-      setNotes((prev) => prev.filter((n) => n.id !== id));
-      setEdges((prev) => prev.filter((e) => e.sourceId !== id && e.targetId !== id));
+      const target = notesRef.current.find((n) => n.id === id);
+      const removedEdges = edgesRef.current.filter((e) => e.sourceId === id || e.targetId === id);
+      const nextNotes = notesRef.current.filter((n) => n.id !== id);
+      const nextEdges = edgesRef.current.filter((e) => e.sourceId !== id && e.targetId !== id);
+      notesRef.current = nextNotes;
+      edgesRef.current = nextEdges;
+      setNotes(nextNotes);
+      setEdges(nextEdges);
       await deleteRecord('notes', id);
       for (const e of removedEdges) {
         await deleteRecord('edges', e.id);
@@ -494,49 +522,56 @@ export function VaultProvider({ children }) {
         setTrash((prev) => [trashItem, ...prev.filter((t) => t.id !== trashItem.id)]);
       }
       if (activeNoteId === id) {
-        const next = notes.find((n) => n.id !== id);
-        setActiveNoteId(next?.id || null);
+        setActiveNoteId(nextNotes[0]?.id || null);
       }
       if (target) showToast(`Moved «${target.title}» to Trash (recoverable in Settings)`);
     },
-    [notes, edges, activeNoteId, setActiveNoteId, showToast]
+    [activeNoteId, setActiveNoteId, showToast]
   );
 
   const duplicateNote = useCallback(async (id) => {
-    const src = notes.find((n) => n.id === id);
+    const src = notesRef.current.find((n) => n.id === id);
     if (!src) return null;
     const now = Date.now();
     const copy = {
       ...src,
       id: createId('n'),
-      title: `${src.title} (Copy)`,
+      title: `${src.title || 'Untitled'} (Copy)`,
       pinned: false,
       createdAt: now,
       updatedAt: now,
     };
-    setNotes((prev) => [copy, ...prev]);
+    const nextNotes = [copy, ...notesRef.current];
+    notesRef.current = nextNotes;
+    setNotes(nextNotes);
     await putRecord('notes', copy);
     setActiveNoteId(copy.id);
     setActiveView('codex');
     showToast(`Duplicated «${src.title}»`);
     return copy;
-  }, [notes, setActiveNoteId, showToast]);
+  }, [setActiveNoteId, showToast]);
 
   const restoreFromTrash = useCallback(async (trashId) => {
     const item = trash.find((t) => t.id === trashId);
     if (!item?.note) return;
     await putRecord('notes', item.note);
-    setNotes((prev) => [item.note, ...prev.filter((n) => n.id !== item.note.id)]);
-    const validIds = new Set([...notes.map((n) => n.id), item.note.id]);
+    const nextNotes = [item.note, ...notesRef.current.filter((n) => n.id !== item.note.id)];
+    notesRef.current = nextNotes;
+    setNotes(nextNotes);
+    const validIds = new Set(nextNotes.map((n) => n.id));
     const restoredEdges = (item.edges || []).filter((e) => validIds.has(e.sourceId) && validIds.has(e.targetId));
     for (const e of restoredEdges) await putRecord('edges', e);
-    if (restoredEdges.length) setEdges((prev) => [...prev, ...restoredEdges]);
+    if (restoredEdges.length) {
+      const nextEdges = [...edgesRef.current, ...restoredEdges];
+      edgesRef.current = nextEdges;
+      setEdges(nextEdges);
+    }
     await deleteRecord('trash', trashId);
     setTrash((prev) => prev.filter((t) => t.id !== trashId));
     setActiveNoteId(item.note.id);
     setActiveView('codex');
     showToast(`Restored «${item.note.title}»`);
-  }, [trash, notes, setActiveNoteId, showToast]);
+  }, [trash, setActiveNoteId, showToast]);
 
   const deleteTrashForever = useCallback(async (trashId) => {
     await deleteRecord('trash', trashId);
@@ -558,7 +593,7 @@ export function VaultProvider({ children }) {
   }, [trash, showToast]);
 
   /**
-   * Globally renames or merges a tag across ALL Scrolls (both note.tags[] and inline #tags).
+   * Globally renames or merges a tag across ALL Notes (both note.tags[] and inline #tags).
    */
   const renameTagGlobally = useCallback(async (oldRaw, newRaw) => {
     const oldTag = sanitizeTag(oldRaw);
@@ -567,14 +602,14 @@ export function VaultProvider({ children }) {
 
     let changedCount = 0;
     const updatedNotes = [];
-    const nextList = notes.map((n) => {
-      const hasMeta = (n.tags || []).some((t) => t.toLowerCase() === oldTag);
+    const nextList = notesRef.current.map((n) => {
+      const hasMeta = (Array.isArray(n.tags) ? n.tags : []).some((t) => String(t || '').toLowerCase() === oldTag);
       const nextContent = replaceInlineTag(n.content || '', oldTag, newTag);
       const contentChanged = nextContent !== (n.content || '');
       if (!hasMeta && !contentChanged) return n;
 
       const nextTags = Array.from(
-        new Set((n.tags || []).map((t) => (t.toLowerCase() === oldTag ? newTag : t)))
+        new Set((Array.isArray(n.tags) ? n.tags : []).map((t) => (String(t || '').toLowerCase() === oldTag ? newTag : t)))
       );
       const updated = { ...n, tags: nextTags, content: nextContent, updatedAt: Date.now() };
       updatedNotes.push(updated);
@@ -583,16 +618,17 @@ export function VaultProvider({ children }) {
     });
 
     if (changedCount > 0) {
+      notesRef.current = nextList;
       setNotes(nextList);
       for (const u of updatedNotes) await putRecord('notes', u);
       if (tagFilter === oldTag) setTagFilter(newTag);
-      showToast(`Renamed #${oldTag} → #${newTag} across ${changedCount} scroll${changedCount === 1 ? '' : 's'}`);
+      showToast(`Renamed #${oldTag} → #${newTag} across ${changedCount} note${changedCount === 1 ? '' : 's'}`);
     }
     return changedCount;
-  }, [notes, tagFilter, showToast]);
+  }, [tagFilter, showToast]);
 
   /**
-   * Globally removes a tag from ALL Scrolls (both note.tags[] and inline #tags).
+   * Globally removes a tag from ALL Notes (both note.tags[] and inline #tags).
    */
   const deleteTagGlobally = useCallback(async (rawTag) => {
     const target = sanitizeTag(rawTag);
@@ -600,13 +636,13 @@ export function VaultProvider({ children }) {
 
     let changedCount = 0;
     const updatedNotes = [];
-    const nextList = notes.map((n) => {
-      const hasMeta = (n.tags || []).some((t) => t.toLowerCase() === target);
+    const nextList = notesRef.current.map((n) => {
+      const hasMeta = (Array.isArray(n.tags) ? n.tags : []).some((t) => String(t || '').toLowerCase() === target);
       const nextContent = removeInlineTag(n.content || '', target);
       const contentChanged = nextContent !== (n.content || '');
       if (!hasMeta && !contentChanged) return n;
 
-      const nextTags = (n.tags || []).filter((t) => t.toLowerCase() !== target);
+      const nextTags = (Array.isArray(n.tags) ? n.tags : []).filter((t) => String(t || '').toLowerCase() !== target);
       const updated = { ...n, tags: nextTags, content: nextContent, updatedAt: Date.now() };
       updatedNotes.push(updated);
       changedCount++;
@@ -614,13 +650,14 @@ export function VaultProvider({ children }) {
     });
 
     if (changedCount > 0) {
+      notesRef.current = nextList;
       setNotes(nextList);
       for (const u of updatedNotes) await putRecord('notes', u);
       if (tagFilter === target) setTagFilter(null);
-      showToast(`Removed #${target} from ${changedCount} scroll${changedCount === 1 ? '' : 's'}`);
+      showToast(`Removed #${target} from ${changedCount} note${changedCount === 1 ? '' : 's'}`);
     }
     return changedCount;
-  }, [notes, tagFilter, showToast]);
+  }, [tagFilter, showToast]);
 
   const openNote = useCallback((id) => {
     setActiveNoteId(id);
@@ -1352,6 +1389,72 @@ export function VaultProvider({ children }) {
     return { tag: clean, matchedCount: updatedNotes.length };
   }, [showToast]);
 
+  const runSortAudit = useCallback(({ manual = false } = {}) => {
+    const flagged = auditMisplacedNotes(
+      notesRef.current,
+      domainsRef.current,
+      manual ? {} : dismissedAuditRef.current
+    );
+    setLastSortAuditAt(Date.now());
+    setMisplacedAlerts(flagged);
+    if (manual) {
+      if (flagged.length) {
+        showToast(`Sort audit found ${flagged.length} possibly misplaced note${flagged.length === 1 ? '' : 's'}`);
+      } else {
+        showToast('Sort audit complete — all notes look well-placed');
+      }
+    }
+    return flagged;
+  }, [showToast]);
+
+  // Automatic periodic sort analysis (gentle 15s initial check, then every 3 minutes)
+  useEffect(() => {
+    if (!ready) return;
+    const runQuiet = () => {
+      const flagged = auditMisplacedNotes(notesRef.current, domainsRef.current, dismissedAuditRef.current);
+      setLastSortAuditAt(Date.now());
+      if (flagged.length) {
+        setMisplacedAlerts((prev) => (prev.length > 0 ? prev : flagged));
+      }
+    };
+    const firstTimer = setTimeout(runQuiet, 15000);
+    const interval = setInterval(runQuiet, 180000);
+    return () => {
+      clearTimeout(firstTimer);
+      clearInterval(interval);
+    };
+  }, [ready]);
+
+  const acceptMisplacedMove = useCallback(async (alert) => {
+    if (!alert) return;
+    const nextPatch = {
+      domainId: alert.suggestedDomainId,
+      ...(alert.suggestedArea ? { area: alert.suggestedArea } : {}),
+    };
+    await updateNote(alert.noteId, nextPatch, { skipRevision: true, skipTagBroadcast: true });
+    setMisplacedAlerts((prev) => prev.filter((a) => a.noteId !== alert.noteId));
+    showToast(`Moved «${alert.title}» → ${alert.suggestedDomainName}${alert.suggestedArea ? ` / ${alert.suggestedArea}` : ''}`);
+  }, [updateNote, showToast]);
+
+  const dismissMisplacedAlert = useCallback((alert) => {
+    if (!alert) return;
+    const sig = `${alert.currentDomainId}->${alert.suggestedDomainId}`;
+    const next = { ...dismissedAuditRef.current, [alert.noteId]: sig };
+    dismissedAuditRef.current = saveDismissedAudit(next);
+    setMisplacedAlerts((prev) => prev.filter((a) => a.noteId !== alert.noteId));
+  }, []);
+
+  const dismissAllMisplacedAlerts = useCallback(() => {
+    setMisplacedAlerts((prev) => {
+      const next = { ...dismissedAuditRef.current };
+      for (const alert of prev) {
+        next[alert.noteId] = `${alert.currentDomainId}->${alert.suggestedDomainId}`;
+      }
+      dismissedAuditRef.current = saveDismissedAudit(next);
+      return [];
+    });
+  }, []);
+
   const summonRandomNote = useCallback(() => {
     if (!notes.length) return;
     const picked = notes[Math.floor(Math.random() * notes.length)];
@@ -1441,6 +1544,12 @@ export function VaultProvider({ children }) {
     pendingSectorPrompts,
     resolveSectorPrompt,
     dismissSectorPrompt,
+    misplacedAlerts,
+    lastSortAuditAt,
+    runSortAudit,
+    acceptMisplacedMove,
+    dismissMisplacedAlert,
+    dismissAllMisplacedAlerts,
     updateAutoTagConfig,
     updateAutoWeaveConfig,
     autoWeaveNote,

@@ -83,14 +83,14 @@ export function stripCode(text) {
 
 export function resolveNoteByTitleOrAlias(target, notes) {
   const needle = String(target || '').trim().toLowerCase();
-  if (!needle) return null;
+  if (!needle || !Array.isArray(notes)) return null;
   // Exact title match first
-  const exact = notes.find((n) => n.title.trim().toLowerCase() === needle);
+  const exact = notes.find((n) => String(n?.title || '').trim().toLowerCase() === needle);
   if (exact) return exact;
   // Alias match second
   return (
     notes.find((n) =>
-      Array.isArray(n.aliases) && n.aliases.some((a) => String(a).trim().toLowerCase() === needle)
+      Array.isArray(n?.aliases) && n.aliases.some((a) => String(a || '').trim().toLowerCase() === needle)
     ) || null
   );
 }

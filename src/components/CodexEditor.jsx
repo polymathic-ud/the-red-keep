@@ -117,24 +117,28 @@ export function CodexEditor() {
   const textareaRef = useRef(null);
   const attachInputRef = useRef(null);
 
+  const chipCommittedRef = useRef(false);
+
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
 
   const baseScopedNotes = useMemo(() => {
     const q = listQuery.trim().toLowerCase();
     return notes.filter((n) => {
+      if (!n) return false;
       if (domainFilter && n.domainId !== domainFilter) return false;
       if (areaFilter && (n.area || '') !== areaFilter) return false;
       if (tagFilter) {
-        const has = (n.tags || []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()) ||
-          (n.content || '').toLowerCase().includes(`#${tagFilter.toLowerCase()}`);
+        const needle = String(tagFilter).toLowerCase();
+        const has = (Array.isArray(n.tags) ? n.tags : []).some((t) => String(t || '').toLowerCase() === needle) ||
+          String(n.content || '').toLowerCase().includes(`#${needle}`);
         if (!has) return false;
       }
       if (q) {
         return (
-          n.title.toLowerCase().includes(q) ||
-          (n.content || '').toLowerCase().includes(q) ||
-          (n.area || '').toLowerCase().includes(q) ||
-          (n.tags || []).some((t) => t.toLowerCase().includes(q))
+          String(n.title || '').toLowerCase().includes(q) ||
+          String(n.content || '').toLowerCase().includes(q) ||
+          String(n.area || '').toLowerCase().includes(q) ||
+          (Array.isArray(n.tags) ? n.tags : []).some((t) => String(t || '').toLowerCase().includes(q))
         );
       }
       return true;
@@ -156,8 +160,8 @@ export function CodexEditor() {
       : baseScopedNotes.filter((n) => (n.maturity || 'whisper') === stageFilter);
 
     list.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (sortBy === 'title') return a.title.localeCompare(b.title);
+      if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+      if (sortBy === 'title') return String(a.title || '').localeCompare(String(b.title || ''));
       if (sortBy === 'maturity') return (MATURITY_MAP[b.maturity]?.rank || 0) - (MATURITY_MAP[a.maturity]?.rank || 0);
       if (sortBy === 'centrality') return (vaultIndex.centrality.get(b.id) || 0) - (vaultIndex.centrality.get(a.id) || 0);
       return (b.updatedAt || 0) - (a.updatedAt || 0);
@@ -166,6 +170,7 @@ export function CodexEditor() {
   }, [baseScopedNotes, stageFilter, sortBy, vaultIndex, MATURITY_MAP]);
 
   const activeNote = useMemo(() => notes.find((n) => n.id === activeNoteId) || filteredNotes[0] || null, [notes, activeNoteId, filteredNotes]);
+  const activeId = activeNote?.id || null;
 
   useEffect(() => {
     if (!activeNoteId && filteredNotes[0]) {
@@ -174,25 +179,25 @@ export function CodexEditor() {
   }, [activeNoteId, filteredNotes, setActiveNoteId]);
 
   useEffect(() => {
-    if (!activeNote || inspectorTab !== 'history') return;
+    if (!activeId || inspectorTab !== 'history') return;
     let alive = true;
-    fetchRevisions(activeNote.id).then((list) => {
-      if (alive) setRevisions(list);
-    });
+    fetchRevisions(activeId)
+      .then((list) => { if (alive) setRevisions(Array.isArray(list) ? list : []); })
+      .catch(() => { if (alive) setRevisions([]); });
     return () => { alive = false; };
-  }, [activeNote, inspectorTab, fetchRevisions]);
+  }, [activeId, inspectorTab, fetchRevisions]);
 
   useEffect(() => {
-    if (!activeNote) {
+    if (!activeId) {
       setAttachments([]);
       return;
     }
     let alive = true;
-    fetchAttachments(activeNote.id).then((list) => {
-      if (alive) setAttachments(list);
-    });
+    fetchAttachments(activeId)
+      .then((list) => { if (alive) setAttachments(Array.isArray(list) ? list : []); })
+      .catch(() => { if (alive) setAttachments([]); });
     return () => { alive = false; };
-  }, [activeNote, fetchAttachments, attachmentCountsByNote]);
+  }, [activeId, fetchAttachments, attachmentCountsByNote]);
 
   const handleAttachFiles = async (fileList) => {
     if (!activeNote || !fileList?.length) return;
@@ -350,13 +355,17 @@ export function CodexEditor() {
   };
 
   const commitChipRename = (oldTag) => {
+    if (chipCommittedRef.current) {
+      chipCommittedRef.current = false;
+      return;
+    }
     const next = sanitizeTag(editingChipDraft);
     setEditingChipTag(null);
     setEditingChipDraft('');
     if (!next || next === oldTag || !activeNote) return;
-    const updated = Array.from(new Set((activeNote.tags || []).map((t) => (t === oldTag ? next : t))));
+    const updated = Array.from(new Set((Array.isArray(activeNote.tags) ? activeNote.tags : []).map((t) => (t === oldTag ? next : t))));
     updateNote(activeNote.id, { tags: updated }, { skipRevision: true });
-    showToast(`Changed #${oldTag} → #${next} on this scroll`);
+    showToast(`Changed #${oldTag} → #${next} on this note`);
   };
 
   const spawnFromTemplate = async (tpl) => {
@@ -621,7 +630,6 @@ export function CodexEditor() {
                     onClick={(ev) => {
                       ev.stopPropagation();
                       deleteNote(n.id);
-                      showToast(`Moved «${n.title}» to Trash`);
                     }}
                     style={{
                       position: 'absolute',
@@ -933,6 +941,7 @@ export function CodexEditor() {
                       onSubmit={(e) => {
                         e.preventDefault();
                         commitChipRename(tag);
+                        chipCommittedRef.current = true;
                       }}
                     >
                       <input
@@ -1476,7 +1485,7 @@ export function CodexEditor() {
                             {att.name}
                           </div>
                           <div style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
-                            {att.kind.toUpperCase()} · {formatFileSize(att.size)}
+                            {String(att.kind || 'file').toUpperCase()} · {formatFileSize(att.size)}
                           </div>
                         </div>
                       </div>

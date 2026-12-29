@@ -11,6 +11,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Undo2,
   Upload,
@@ -59,6 +60,8 @@ export function SettingsModal() {
     addAreaToDomain,
     renameAreaInDomain,
     deleteAreaFromDomain,
+    runSortAudit,
+    lastSortAuditAt,
     createGlobalTag,
     renameTagGlobally,
     deleteTagGlobally,
@@ -762,8 +765,27 @@ export function SettingsModal() {
 
           {tab === 'domains' && (
             <>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                Edit any <strong>Sector</strong>’s name, subtitle, description, or color—and organize each Sector into neat <strong>Areas</strong> (subgroups). Removing an Area keeps all notes safely inside their Sector.
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5, flex: 1, minWidth: 240 }}>
+                  Edit any <strong>Sector</strong>’s name, subtitle, description, or color—and organize each Sector into neat <strong>Areas</strong>. Periodic sort checks run automatically every 3 minutes.
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    id="btn-run-sort-audit"
+                    className="rk-btn rk-btn-bronze"
+                    style={{ fontSize: 11.5, padding: '5px 10px' }}
+                    onClick={() => {
+                      const flagged = runSortAudit({ manual: true });
+                      if (flagged.length) setSettingsOpen(false);
+                    }}
+                  >
+                    <Sparkles size={12} /> Check Sorting Now
+                  </button>
+                  <span style={{ fontSize: 10, color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
+                    {lastSortAuditAt ? `Last checked ${formatRelativeTime(lastSortAuditAt)}` : 'Auto-checks every 3 min'}
+                  </span>
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
