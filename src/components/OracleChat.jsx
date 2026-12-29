@@ -290,7 +290,7 @@ export function OracleChat() {
             activeThread.messages.map((msg) => (
               <div key={msg.id} className={`rk-oracle-msg ${msg.role}`}>
                 <div className="rk-oracle-msg-meta">
-                  <span>{msg.role === 'user' ? 'You' : msg.mode === 'ai' ? `The Oracle · ${msg.model || 'AI'}` : 'The Oracle · Local RAG'}</span>
+                  <span>{msg.role === 'user' ? 'You' : msg.mode === 'ai' ? `Library AI · ${msg.model || 'AI'}` : 'Ask Library · Local Search'}</span>
                   {msg.role === 'assistant' && (
                     <button
                       type="button"
@@ -298,7 +298,7 @@ export function OracleChat() {
                       style={{ fontSize: 10, padding: '1px 7px', color: 'var(--bronze-light)' }}
                       onClick={() => handleSealAnswer(msg)}
                     >
-                      <WaxSealIcon size={12} /> Seal as Decree
+                      <WaxSealIcon size={12} /> Save as Final
                     </button>
                   )}
                 </div>

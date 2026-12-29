@@ -1,11 +1,15 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   FileOutput,
   Frame,
+  Grid2x2,
   Link2,
+  Maximize2,
+  Network,
   Plus,
-  RotateCcw,
+  Quote,
   Scale,
   StickyNote,
   Trash2,
@@ -16,16 +20,25 @@ import {
 import { createId, EDGE_TYPE_MAP, EDGE_TYPES, stripMarkdownExcerpt } from '../db/schema';
 import { useVault } from '../state/VaultContext';
 
+const CARD_KINDS = [
+  { id: 'claim', label: 'Claim', color: '#7b97ab', icon: StickyNote, defaultTitle: 'Claim / Contention', defaultBody: 'State a clear premise, argument, or hypothesis…' },
+  { id: 'authority', label: 'Authority', color: '#c89b5a', icon: Scale, defaultTitle: 'Case / Statute / Source', defaultBody: 'Citation + pinpoint paragraph or article…' },
+  { id: 'rebuttal', label: 'Rebuttal', color: '#c95c48', icon: AlertTriangle, defaultTitle: 'Counter / Distinguishing', defaultBody: 'Steelman counter-argument or how to distinguish…' },
+  { id: 'evidence', label: 'Evidence', color: '#6e9a82', icon: Quote, defaultTitle: 'Fact / Quote / Data', defaultBody: 'Verbatim quote, empirical stat, or record fact…' },
+];
+
 /**
- * The War Table — Infinite pan/zoom spatial argument & evidence map over carved
- * smoked-slate & bronze. Place Vault Scrolls, Claims, Legal/Research Authorities,
- * and Region frames; connect with typed edges; compile straight to a Scroll.
+ * Case Map — Clean, modern infinite spatial canvas for legal briefs,
+ * debate cases, and research synthesis. Supports typed cards, visual
+ * edge wiring, auto-layout (Grid/Tree), Pull Connected Notes, Fit All,
+ * instant inline delete, and Markdown outline export.
  */
 export function WarTable() {
   const {
     notes,
     domains,
     maps,
+    vaultIndex,
     activeMapId,
     setActiveMapId,
     saveMap,
@@ -51,7 +64,10 @@ export function WarTable() {
     [maps, activeMapId]
   );
 
-  const vp = activeMap?.viewport || { x: 80, y: 50, zoom: 0.92 };
+  const vp = activeMap?.viewport || { x: 80, y: 70, zoom: 0.92 };
+  const mapNodes = useMemo(() => activeMap?.nodes || [], [activeMap]);
+  const mapLinks = useMemo(() => activeMap?.links || [], [activeMap]);
+  const mapFrames = useMemo(() => activeMap?.frames || [], [activeMap]);
 
   const patchMap = (updater) => {
     if (!activeMap) return;
@@ -62,8 +78,8 @@ export function WarTable() {
   const getWorldCenter = () => {
     const rect = stageRef.current?.getBoundingClientRect() || { width: 1000, height: 600 };
     return {
-      x: (rect.width / 2 - vp.x) / vp.zoom - 105,
-      y: (rect.height / 2 - vp.y) / vp.zoom - 56,
+      x: (rect.width / 2 - vp.x) / vp.zoom - 120,
+      y: (rect.height / 2 - vp.y) / vp.zoom - 64,
     };
   };
 
@@ -77,45 +93,28 @@ export function WarTable() {
       noteId,
       x: Math.round(c.x + jitter()),
       y: Math.round(c.y + jitter()),
-      width: 210,
-      height: 112,
+      width: 240,
+      height: 120,
     };
     patchMap((m) => ({ ...m, nodes: [...(m.nodes || []), node] }));
     setSelectedId(node.id);
     setAddNoteId('');
   };
 
-  const addClaimCard = () => {
+  const addTypedCard = (spec) => {
     if (!activeMap) return;
     const c = getWorldCenter();
+    const j = () => Math.round((Math.random() - 0.5) * 44);
     const node = {
       id: createId('wn'),
-      kind: 'claim',
-      title: 'Claim / Contention',
-      body: 'Write a crisp argument, rebuttal, or testable hypothesis…',
-      color: '#c95c48',
-      x: Math.round(c.x),
-      y: Math.round(c.y),
-      width: 220,
-      height: 112,
-    };
-    patchMap((m) => ({ ...m, nodes: [...(m.nodes || []), node] }));
-    setSelectedId(node.id);
-  };
-
-  const addAuthorityCard = () => {
-    if (!activeMap) return;
-    const c = getWorldCenter();
-    const node = {
-      id: createId('wn'),
-      kind: 'claim',
-      title: '§ Authority / Citation',
-      body: 'Case, statute, treaty article, or empirical study + pinpoint page…',
-      color: '#e0bb80',
-      x: Math.round(c.x + 24),
-      y: Math.round(c.y + 18),
-      width: 228,
-      height: 112,
+      kind: spec.id,
+      title: spec.defaultTitle,
+      body: spec.defaultBody,
+      color: spec.color,
+      x: Math.round(c.x + j()),
+      y: Math.round(c.y + j()),
+      width: 244,
+      height: 126,
     };
     patchMap((m) => ({ ...m, nodes: [...(m.nodes || []), node] }));
     setSelectedId(node.id);
@@ -126,12 +125,12 @@ export function WarTable() {
     const c = getWorldCenter();
     const fr = {
       id: createId('fr'),
-      label: 'New Region',
-      x: Math.round(c.x - 100),
-      y: Math.round(c.y - 70),
-      width: 420,
-      height: 280,
-      color: '#c89b5a',
+      label: 'New Group',
+      x: Math.round(c.x - 140),
+      y: Math.round(c.y - 90),
+      width: 520,
+      height: 320,
+      color: '#7b97ab',
     };
     patchMap((m) => ({ ...m, frames: [...(m.frames || []), fr] }));
   };
@@ -146,17 +145,127 @@ export function WarTable() {
     if (connectingFrom === id) setConnectingFrom(null);
   };
 
+  const removeFrame = (id) => {
+    patchMap((m) => ({ ...m, frames: (m.frames || []).filter((f) => f.id !== id) }));
+    if (selectedId === id) setSelectedId(null);
+  };
+
+  const pullConnectedOntoMap = (card) => {
+    if (!activeMap || card.kind !== 'note' || !card.noteId) return;
+    const existingNoteIds = new Set(mapNodes.filter((n) => n.kind === 'note').map((n) => n.noteId));
+    const related = vaultIndex.edges.filter(
+      (e) => e.sourceId === card.noteId || e.targetId === card.noteId
+    ).slice(0, 6);
+    if (!related.length) {
+      showToast('No linked notes found for this card yet.');
+      return;
+    }
+
+    const addedNodes = [];
+    const addedLinks = [];
+    const cardByNoteId = new Map(mapNodes.filter((n) => n.kind === 'note').map((n) => [n.noteId, n.id]));
+
+    related.forEach((edge, i) => {
+      const otherId = edge.sourceId === card.noteId ? edge.targetId : edge.sourceId;
+      let targetCardId = cardByNoteId.get(otherId);
+      if (!targetCardId && !existingNoteIds.has(otherId) && noteMap.has(otherId)) {
+        const angle = (i / Math.max(1, related.length)) * Math.PI * 1.4 - Math.PI * 0.7;
+        targetCardId = createId('wn');
+        addedNodes.push({
+          id: targetCardId,
+          kind: 'note',
+          noteId: otherId,
+          x: Math.round(card.x + Math.cos(angle) * 310),
+          y: Math.round(card.y + Math.sin(angle) * 195),
+          width: 240,
+          height: 120,
+        });
+        cardByNoteId.set(otherId, targetCardId);
+        existingNoteIds.add(otherId);
+      }
+      if (targetCardId) {
+        const fromId = edge.sourceId === card.noteId ? card.id : targetCardId;
+        const toId = edge.sourceId === card.noteId ? targetCardId : card.id;
+        const dup = mapLinks.some((l) => l.from === fromId && l.to === toId);
+        if (!dup) {
+          addedLinks.push({ id: createId('wl'), from: fromId, to: toId, type: edge.type || 'links', label: '' });
+        }
+      }
+    });
+
+    if (!addedNodes.length && !addedLinks.length) {
+      showToast('All connected notes are already on this Case Map.');
+      return;
+    }
+    patchMap((m) => ({
+      ...m,
+      nodes: [...(m.nodes || []), ...addedNodes],
+      links: [...(m.links || []), ...addedLinks],
+    }));
+    showToast(`Added ${addedNodes.length} connected note${addedNodes.length === 1 ? '' : 's'} & ${addedLinks.length} link${addedLinks.length === 1 ? '' : 's'}`);
+  };
+
+  const autoLayoutGrid = () => {
+    if (!mapNodes.length) return;
+    const cols = Math.max(2, Math.ceil(Math.sqrt(mapNodes.length)));
+    const nextNodes = mapNodes.map((n, i) => ({
+      ...n,
+      x: (i % cols) * 290 + 60,
+      y: Math.floor(i / cols) * 195 + 60,
+    }));
+    const rect = stageRef.current?.getBoundingClientRect() || { width: 1000, height: 600 };
+    const minX = Math.min(...nextNodes.map((n) => n.x));
+    const minY = Math.min(...nextNodes.map((n) => n.y));
+    const maxX = Math.max(...nextNodes.map((n) => n.x + (n.width || 244)));
+    const maxY = Math.max(...nextNodes.map((n) => n.y + (n.height || 140)));
+    const bw = Math.max(300, maxX - minX + 120);
+    const bh = Math.max(220, maxY - minY + 120);
+    const zoom = Math.max(0.35, Math.min(1.1, Math.min(rect.width / bw, rect.height / bh)));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    patchMap((m) => ({
+      ...m,
+      nodes: nextNodes,
+      viewport: {
+        x: Math.round(rect.width / 2 - cx * zoom),
+        y: Math.round(rect.height / 2 - cy * zoom),
+        zoom,
+      },
+    }));
+    showToast('Arranged cards in a clean grid');
+  };
+
+  const fitAll = (overrideNodes) => {
+    const list = overrideNodes || mapNodes;
+    if (!list.length) {
+      patchMap((m) => ({ ...m, viewport: { x: 80, y: 70, zoom: 0.92 } }));
+      return;
+    }
+    const rect = stageRef.current?.getBoundingClientRect() || { width: 1000, height: 600 };
+    const minX = Math.min(...list.map((n) => n.x));
+    const minY = Math.min(...list.map((n) => n.y));
+    const maxX = Math.max(...list.map((n) => n.x + (n.width || 240)));
+    const maxY = Math.max(...list.map((n) => n.y + (n.height || 130)));
+    const bw = Math.max(300, maxX - minX + 120);
+    const bh = Math.max(220, maxY - minY + 120);
+    const zoom = Math.max(0.35, Math.min(1.25, Math.min(rect.width / bw, rect.height / bh)));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    patchMap((m) => ({
+      ...m,
+      viewport: {
+        x: Math.round(rect.width / 2 - cx * zoom),
+        y: Math.round(rect.height / 2 - cy * zoom),
+        zoom,
+      },
+    }));
+  };
+
   const handleStagePointerDown = (e) => {
-    if (e.target !== stageRef.current && !e.target.classList.contains('rk-wartable-svg')) return;
+    if (e.target !== stageRef.current && !e.target.classList.contains('rk-casemap-svg')) return;
     setSelectedId(null);
     setConnectingFrom(null);
-    setDragState({
-      mode: 'pan',
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: vp.x,
-      originY: vp.y,
-    });
+    setDragState({ mode: 'pan', startX: e.clientX, startY: e.clientY, originX: vp.x, originY: vp.y });
   };
 
   const handleCardPointerDown = (e, item, kind) => {
@@ -165,13 +274,13 @@ export function WarTable() {
 
     if (kind === 'node' && connectingFrom) {
       if (connectingFrom !== item.id) {
-        const exists = (activeMap.links || []).some((l) => l.from === connectingFrom && l.to === item.id);
+        const exists = mapLinks.some((l) => l.from === connectingFrom && l.to === item.id);
         if (!exists) {
           patchMap((m) => ({
             ...m,
             links: [...(m.links || []), { id: createId('wl'), from: connectingFrom, to: item.id, type: connectType, label: '' }],
           }));
-          showToast('Linked cards on War Table');
+          showToast('Connected cards');
         }
       }
       setConnectingFrom(null);
@@ -179,14 +288,7 @@ export function WarTable() {
     }
 
     setSelectedId(item.id);
-    setDragState({
-      mode: kind,
-      id: item.id,
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: item.x,
-      originY: item.y,
-    });
+    setDragState({ mode: kind, id: item.id, startX: e.clientX, startY: e.clientY, originX: item.x, originY: item.y });
   };
 
   const handlePointerMove = (e) => {
@@ -218,26 +320,25 @@ export function WarTable() {
     if (!activeMap) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    const nextZoom = Math.max(0.35, Math.min(2.0, vp.zoom * factor));
+    const nextZoom = Math.max(0.3, Math.min(2.0, vp.zoom * factor));
     patchMap((m) => ({ ...m, viewport: { ...vp, zoom: nextZoom } }));
   };
 
-  const compileMapToScroll = async () => {
+  const exportMapToNote = async () => {
     if (!activeMap) return;
-    const orderedNodes = [...(activeMap.nodes || [])].sort((a, b) => a.y - b.y || a.x - b.x);
+    const orderedNodes = [...mapNodes].sort((a, b) => a.y - b.y || a.x - b.x);
     const lines = [
       `# ${activeMap.title}`,
       '',
-      `> Compiled from the War Table (${orderedNodes.length} cards, ${(activeMap.links || []).length} connections).`,
+      `> Exported from Case Map (${orderedNodes.length} cards, ${mapLinks.length} connections).`,
       '',
     ];
-
-    for (const frame of activeMap.frames || []) {
+    for (const fr of mapFrames) {
       const inside = orderedNodes.filter(
-        (n) => n.x + 20 >= frame.x && n.x + 20 <= frame.x + frame.width && n.y + 20 >= frame.y && n.y + 20 <= frame.y + frame.height
+        (n) => n.x + 20 >= fr.x && n.x + 20 <= fr.x + fr.width && n.y + 20 >= fr.y && n.y + 20 <= fr.y + fr.height
       );
-      lines.push(`## ${frame.label}`);
-      if (!inside.length) lines.push('- *(empty region)*');
+      lines.push(`## ${fr.label}`);
+      if (!inside.length) lines.push('- *(empty group)*');
       for (const n of inside) {
         if (n.kind === 'note') {
           const target = noteMap.get(n.noteId);
@@ -248,347 +349,422 @@ export function WarTable() {
       }
       lines.push('');
     }
-
-    if ((activeMap.links || []).length) {
-      lines.push('## Mapped Relationships');
-      for (const l of activeMap.links) {
-        const a = activeMap.nodes.find((n) => n.id === l.from);
-        const b = activeMap.nodes.find((n) => n.id === l.to);
-        if (!a || !b) continue;
-        const labelA = a.kind === 'note' ? `[[${noteMap.get(a.noteId)?.title || 'Note'}]]` : `**${a.title}**`;
-        const labelB = b.kind === 'note' ? `[[${noteMap.get(b.noteId)?.title || 'Note'}]]` : `**${b.title}**`;
+    const groupedIds = new Set(
+      orderedNodes.filter((n) => mapFrames.some((f) => n.x + 20 >= f.x && n.x + 20 <= f.x + f.width && n.y + 20 >= f.y && n.y + 20 <= f.y + f.height)).map((n) => n.id)
+    );
+    const ungrouped = orderedNodes.filter((n) => !groupedIds.has(n.id));
+    if (ungrouped.length) {
+      lines.push('## Cards');
+      for (const n of ungrouped) {
+        if (n.kind === 'note') {
+          const target = noteMap.get(n.noteId);
+          lines.push(`- [[${target?.title || 'Missing Note'}]]`);
+        } else {
+          lines.push(`- **${n.title}:** ${n.body}`);
+        }
+      }
+      lines.push('');
+    }
+    if (mapLinks.length) {
+      lines.push('## Argument Flow');
+      const cardLabel = (id) => {
+        const cn = mapNodes.find((n) => n.id === id);
+        if (!cn) return 'Unknown';
+        return cn.kind === 'note' ? `[[${noteMap.get(cn.noteId)?.title || 'Note'}]]` : cn.title;
+      };
+      for (const l of mapLinks) {
         const meta = EDGE_TYPE_MAP[l.type] || EDGE_TYPE_MAP.links;
-        lines.push(`- ${labelA} *${meta.verb}* ${labelB}`);
+        lines.push(`- ${cardLabel(l.from)} *${meta.verb}* ${cardLabel(l.to)}`);
       }
     }
 
-    await createNote({
-      title: `${activeMap.title} — Synthesis`,
+    const created = await createNote({
+      title: `${activeMap.title} — Outline`,
       domainId: domains[0]?.id,
       maturity: 'tome',
-      tags: ['war-table', 'synthesis'],
+      tags: ['case-map', 'outline'],
       content: lines.join('\n'),
     });
-    showToast('Compiled War Table into a new Scroll');
+    showToast(`Exported outline to «${created.title}»`);
+    openNote(created.id);
   };
 
-  if (!activeMap) {
-    return (
-      <div className="rk-wartable-stage" style={{ display: 'grid', placeItems: 'center' }}>
-        <div className="rk-hud-panel rk-empty" style={{ padding: 36 }}>
-          <div style={{ fontFamily: 'var(--font-display)', fontSize: 18 }}>No War Maps Yet</div>
-          <button type="button" className="rk-btn rk-btn-primary" onClick={() => createMap('Grand Campaign Map')}>
-            <Plus size={14} /> Lay New War Map
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const nodeById = useMemo(() => new Map(mapNodes.map((n) => [n.id, n])), [mapNodes]);
 
   return (
-    <div
-      ref={stageRef}
-      className={`rk-wartable-stage ${dragState?.mode === 'pan' ? 'panning' : ''}`}
-      onPointerDown={handleStagePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerLeave={handlePointerUp}
-      onWheel={handleWheel}
-    >
-      {/* Floating Toolbar */}
-      <div className="rk-wartable-toolbar">
-        <div className="rk-hud-panel" style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 6px', flexShrink: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' }}>
+      {/* Clean Modern Case Map Toolbar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          padding: '8px 14px',
+          borderBottom: '1px solid var(--border-hairline)',
+          background: 'rgba(13, 14, 18, 0.92)',
+          zIndex: 5,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
           <select
-            value={activeMap.id}
+            aria-label="Active Case Map"
+            value={activeMap?.id || ''}
             onChange={(e) => setActiveMapId(e.target.value)}
-            style={{ fontSize: 11.5, padding: '3.5px 6px', fontFamily: 'var(--font-display)', letterSpacing: '0.03em', maxWidth: 185 }}
+            style={{ fontSize: 12.5, padding: '4px 8px', maxWidth: 190 }}
           >
-            {maps.map((m) => (
-              <option key={m.id} value={m.id}>{m.title}</option>
-            ))}
+            {maps.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
           </select>
-          <button type="button" className="rk-btn-icon" style={{ width: 25, height: 25 }} title="New War Map" onClick={() => createMap(`Campaign ${maps.length + 1}`)}>
-            <Plus size={13.5} />
+          <button
+            type="button"
+            className="rk-btn"
+            style={{ padding: '4px 9px', fontSize: 11.5 }}
+            onClick={() => createMap(`Case Map ${maps.length + 1}`)}
+          >
+            <Plus size={13} /> New
           </button>
-          {maps.length > 1 && (
-            <button type="button" className="rk-btn-icon" style={{ width: 25, height: 25, color: '#c46c64' }} title="Delete map" onClick={() => deleteMap(activeMap.id)}>
-              <Trash2 size={13} />
+          {maps.length > 1 && activeMap && (
+            <button
+              type="button"
+              className="rk-btn-icon"
+              title="Delete current map"
+              style={{ width: 28, height: 28, color: '#df8078' }}
+              onClick={() => deleteMap(activeMap.id)}
+            >
+              <Trash2 size={13.5} />
             </button>
           )}
-        </div>
 
-        <div className="rk-hud-panel" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 7px', flexWrap: 'nowrap', overflowX: 'auto' }}>
+          <div style={{ width: 1, height: 20, background: 'var(--border-hairline)', margin: '0 2px' }} />
+
           <select
+            aria-label="Add note to Case Map"
             value={addNoteId}
             onChange={(e) => addNoteCard(e.target.value)}
-            style={{ fontSize: 11.5, padding: '3.5px 6px', maxWidth: 145 }}
+            style={{ fontSize: 12, padding: '4px 8px', maxWidth: 175 }}
           >
-            <option value="">+ Pin Scroll…</option>
-            {notes.map((n) => (
-              <option key={n.id} value={n.id}>{n.title}</option>
-            ))}
+            <option value="">+ Add Note…</option>
+            {notes.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}
           </select>
-          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={addClaimCard}>
-            <StickyNote size={12.5} /> Claim
+
+          {CARD_KINDS.map((spec) => {
+            const Icon = spec.icon;
+            return (
+              <button
+                key={spec.id}
+                type="button"
+                className="rk-btn"
+                style={{ padding: '4px 9px', fontSize: 11.5, borderColor: `${spec.color}44`, color: spec.color }}
+                onClick={() => addTypedCard(spec)}
+              >
+                <Icon size={12.5} /> {spec.label}
+              </button>
+            );
+          })}
+
+          <button type="button" className="rk-btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={addFrame}>
+            <Frame size={12.5} /> Group
           </button>
-          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5, color: 'var(--bronze-light)' }} title="Add case, statute, treaty, or research citation card" onClick={addAuthorityCard}>
-            <Scale size={12.5} /> Authority
-          </button>
-          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={addFrame}>
-            <Frame size={12.5} /> Region
-          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <select
+            aria-label="Connection type"
             value={connectType}
             onChange={(e) => setConnectType(e.target.value)}
-            title="Connector relation type"
-            style={{ fontSize: 11, padding: '3.5px 5px' }}
+            style={{ fontSize: 11.5, padding: '4px 7px' }}
+            title="Default relation type when wiring cards"
           >
-            {EDGE_TYPES.filter((t) => t.id !== 'links').map((t) => (
-              <option key={t.id} value={t.id}>Edge: {t.label}</option>
-            ))}
+            {EDGE_TYPES.map((et) => <option key={et.id} value={et.id}>Link: {et.label}</option>)}
           </select>
-          <button type="button" className="rk-btn rk-btn-bronze" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={compileMapToScroll}>
-            <FileOutput size={12.5} /> Compile
+          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} title="Auto-arrange cards into a clean grid" onClick={autoLayoutGrid}>
+            <Grid2x2 size={13} /> Grid
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', borderLeft: '1px solid var(--border-hairline)', paddingLeft: 4 }}>
-            <button type="button" className="rk-btn-icon" style={{ width: 24, height: 24 }} title="Zoom in" onClick={() => patchMap((m) => ({ ...m, viewport: { ...vp, zoom: Math.min(2, vp.zoom * 1.15) } }))}>
-              <ZoomIn size={12.5} />
-            </button>
-            <button type="button" className="rk-btn-icon" style={{ width: 24, height: 24 }} title="Zoom out" onClick={() => patchMap((m) => ({ ...m, viewport: { ...vp, zoom: Math.max(0.35, vp.zoom / 1.15) } }))}>
-              <ZoomOut size={12.5} />
-            </button>
-            <button type="button" className="rk-btn-icon" style={{ width: 24, height: 24 }} title="Fit map to view" onClick={() => patchMap((m) => ({ ...m, viewport: { x: 46, y: 18, zoom: 0.78 } }))}>
-              <RotateCcw size={12} />
-            </button>
-          </div>
+          <button type="button" className="rk-btn" style={{ padding: '4px 8px', fontSize: 11.5 }} title="Fit all cards in view" onClick={() => fitAll()}>
+            <Maximize2 size={12.5} /> Fit
+          </button>
+          <button type="button" className="rk-btn-icon" style={{ width: 28, height: 28 }} onClick={() => patchMap((m) => ({ ...m, viewport: { ...vp, zoom: Math.min(2, vp.zoom * 1.15) } }))}>
+            <ZoomIn size={13.5} />
+          </button>
+          <button type="button" className="rk-btn-icon" style={{ width: 28, height: 28 }} onClick={() => patchMap((m) => ({ ...m, viewport: { ...vp, zoom: Math.max(0.3, vp.zoom / 1.15) } }))}>
+            <ZoomOut size={13.5} />
+          </button>
+          <button type="button" className="rk-btn rk-btn-bronze" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={exportMapToNote}>
+            <FileOutput size={13} /> Export Outline
+          </button>
         </div>
       </div>
 
-      {connectingFrom && (
-        <div
-          className="rk-hud-panel"
-          style={{ position: 'absolute', bottom: 18, left: '50%', transform: 'translateX(-50%)', padding: '7px 14px', fontSize: 12, color: 'var(--bronze-light)', zIndex: 14, display: 'flex', alignItems: 'center', gap: 8 }}
-        >
-          <span>Click any target card to forge a <strong>{EDGE_TYPE_MAP[connectType]?.label}</strong> edge</span>
-          <button type="button" onClick={() => setConnectingFrom(null)}><X size={13} /></button>
-        </div>
-      )}
-
-      {/* Transformed Infinite World Layer */}
+      {/* Infinite Crisp Dot-Grid Canvas */}
       <div
-        className="rk-wartable-world"
-        style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` }}
+        ref={stageRef}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onWheel={handleWheel}
+        style={{
+          position: 'relative',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
+          cursor: connectingFrom ? 'crosshair' : dragState?.mode === 'pan' ? 'grabbing' : 'grab',
+          backgroundColor: '#0b0d14',
+          backgroundImage: 'radial-gradient(rgba(190, 204, 224, 0.14) 1px, transparent 1px)',
+          backgroundSize: `${Math.max(14, Math.round(28 * vp.zoom))}px ${Math.max(14, Math.round(28 * vp.zoom))}px`,
+          backgroundPosition: `${vp.x}px ${vp.y}px`,
+        }}
       >
-        {/* Frames */}
-        {(activeMap.frames || []).map((frame) => (
+        {connectingFrom && (
           <div
-            key={frame.id}
-            className="rk-wartable-frame"
+            className="rk-hud-panel"
             style={{
-              left: frame.x,
-              top: frame.y,
-              width: frame.width,
-              height: frame.height,
-              borderColor: `${frame.color || '#c89b5a'}55`,
+              position: 'absolute',
+              top: 12,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '5px 14px',
+              fontSize: 12,
+              color: 'var(--bronze-light)',
+              zIndex: 12,
             }}
-            onPointerDown={(e) => handleCardPointerDown(e, frame, 'frame')}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px' }}>
-              <input
-                type="text"
-                value={frame.label}
-                onChange={(e) =>
-                  patchMap((m) => ({
-                    ...m,
-                    frames: m.frames.map((f) => (f.id === frame.id ? { ...f, label: e.target.value } : f)),
-                  }))
-                }
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  padding: 0,
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 11.5,
-                  letterSpacing: '0.1em',
-                  textTransform: 'uppercase',
-                  color: frame.color || 'var(--bronze)',
-                }}
-              />
-              <button
-                type="button"
-                style={{ color: 'var(--text-faint)' }}
-                onClick={() => patchMap((m) => ({ ...m, frames: m.frames.filter((f) => f.id !== frame.id) }))}
-              >
-                <X size={12} />
-              </button>
+            Click another card to connect ({EDGE_TYPE_MAP[connectType]?.label}) · Esc or click canvas to cancel
+          </div>
+        )}
+
+        {mapNodes.length === 0 && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+            <div style={{ textAlign: 'center', color: 'var(--text-muted)', maxWidth: 380 }}>
+              <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 6 }}>Clean Case Map Canvas</div>
+              <div style={{ fontSize: 13 }}>
+                Add <strong>Notes</strong>, <strong>Claims</strong>, <strong>Authorities</strong>, <strong>Rebuttals</strong>, or <strong>Evidence</strong> cards above. Click the link icon on any card to wire your argument visually.
+              </div>
             </div>
           </div>
-        ))}
+        )}
 
-        {/* SVG Bezier Connectors */}
-        <svg
-          className="rk-wartable-svg"
-          width="3200"
-          height="2400"
-          style={{ position: 'absolute', left: -800, top: -600, pointerEvents: 'none', overflow: 'visible' }}
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})`,
+            transformOrigin: '0 0',
+            width: 0,
+            height: 0,
+          }}
         >
-          <g transform="translate(800, 600)">
-            {(activeMap.links || []).map((link) => {
-              const a = (activeMap.nodes || []).find((n) => n.id === link.from);
-              const b = (activeMap.nodes || []).find((n) => n.id === link.to);
-              if (!a || !b) return null;
-              const ax = a.x + (a.width || 200) / 2;
-              const ay = a.y + (a.height || 100) / 2;
-              const bx = b.x + (b.width || 200) / 2;
-              const by = b.y + (b.height || 100) / 2;
-              const mx = (ax + bx) / 2;
-              const my = (ay + by) / 2;
-              const meta = EDGE_TYPE_MAP[link.type] || EDGE_TYPE_MAP.links;
-              const pathD = `M ${ax} ${ay} Q ${mx} ${my - 24} ${bx} ${by}`;
-              return (
-                <g key={link.id}>
-                  <path
-                    d={pathD}
-                    fill="none"
-                    stroke={meta.color}
-                    strokeWidth="1.8"
-                    strokeDasharray={meta.dash?.join(' ') || undefined}
-                    opacity="0.72"
-                  />
-                  <g
-                    style={{ pointerEvents: 'auto', cursor: 'pointer' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (e.shiftKey) {
-                        patchMap((m) => ({ ...m, links: m.links.filter((l) => l.id !== link.id) }));
-                        showToast('Removed connector');
-                        return;
-                      }
-                      const types = EDGE_TYPES.filter((t) => t.id !== 'links').map((t) => t.id);
-                      const nextType = types[(types.indexOf(link.type) + 1) % types.length];
-                      patchMap((m) => ({
-                        ...m,
-                        links: m.links.map((l) => (l.id === link.id ? { ...l, type: nextType, label: '' } : l)),
-                      }));
-                    }}
-                  >
-                    <title>Click to cycle relation type · Shift+Click to remove</title>
-                    <rect
-                      x={mx - 38}
-                      y={my - 20}
-                      width="76"
-                      height="17"
-                      rx="4"
-                      fill="#14100e"
-                      stroke={`${meta.color}88`}
-                      strokeWidth="0.9"
-                    />
-                    <text
-                      x={mx}
-                      y={my - 9}
-                      textAnchor="middle"
-                      fill={meta.color}
-                      fontSize="9.5"
-                      fontFamily="Inter, sans-serif"
-                      fontWeight="500"
-                    >
-                      {link.label || meta.label}
-                    </text>
-                  </g>
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-
-        {/* Cards */}
-        {(activeMap.nodes || []).map((node) => {
-          const isSelected = selectedId === node.id;
-          const isSource = connectingFrom === node.id;
-          if (node.kind === 'note') {
-            const target = noteMap.get(node.noteId);
-            const dom = target ? domainMap.get(target.domainId) : null;
-            return (
-              <div
-                key={node.id}
-                className={`rk-wartable-card ${isSelected ? 'selected' : ''} ${isSource ? 'connecting-source' : ''}`}
-                style={{ left: node.x, top: node.y, width: node.width || 210 }}
-                onPointerDown={(e) => handleCardPointerDown(e, node, 'node')}
-                onDoubleClick={() => target && openNote(target.id)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 5 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <span className="rk-domain-dot" style={{ background: dom?.color || 'var(--bronze)', width: 6, height: 6 }} />
-                    <span style={{ fontSize: 9.5, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
-                      {dom?.name || 'Scroll'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 2 }}>
-                    <button type="button" className="rk-btn-icon" style={{ width: 20, height: 20 }} title="Connect to another card" onClick={() => setConnectingFrom(node.id)}>
-                      <Link2 size={11} />
-                    </button>
-                    {target && (
-                      <button type="button" className="rk-btn-icon" style={{ width: 20, height: 20 }} title="Open in Codex" onClick={() => openNote(target.id)}>
-                        <BookOpen size={11} />
-                      </button>
-                    )}
-                    <button type="button" className="rk-btn-icon" style={{ width: 20, height: 20 }} title="Remove from table" onClick={() => removeCard(node.id)}>
-                      <X size={11} />
-                    </button>
-                  </div>
-                </div>
-                <div style={{ fontFamily: 'var(--font-display)', fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', lineHeight: 1.25 }}>
-                  {target?.title || 'Missing Scroll'}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                  {stripMarkdownExcerpt(target?.content, 110)}
-                </div>
-              </div>
-            );
-          }
-
-          return (
+          {/* Group Zone Frames */}
+          {mapFrames.map((fr) => (
             <div
-              key={node.id}
-              className={`rk-wartable-card ${isSelected ? 'selected' : ''} ${isSource ? 'connecting-source' : ''}`}
-              style={{ left: node.x, top: node.y, width: node.width || 215, borderTop: `2px solid ${node.color || '#c89b5a'}` }}
-              onPointerDown={(e) => handleCardPointerDown(e, node, 'node')}
+              key={fr.id}
+              onPointerDown={(e) => handleCardPointerDown(e, fr, 'frame')}
+              style={{
+                position: 'absolute',
+                left: fr.x,
+                top: fr.y,
+                width: fr.width,
+                height: fr.height,
+                borderRadius: 12,
+                border: `1.5px dashed ${selectedId === fr.id ? '#e0bb80' : `${fr.color || '#7b97ab'}55`}`,
+                background: 'rgba(20, 24, 34, 0.34)',
+                padding: '8px 12px',
+                cursor: 'move',
+              }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <input
                   type="text"
-                  value={node.title}
-                  onChange={(e) =>
-                    patchMap((m) => ({
-                      ...m,
-                      nodes: m.nodes.map((n) => (n.id === node.id ? { ...n, title: e.target.value } : n)),
-                    }))
-                  }
-                  style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 11.5, fontWeight: 600, color: node.color || 'var(--bronze-light)', width: '75%' }}
+                  value={fr.label}
+                  onChange={(e) => patchMap((m) => ({ ...m, frames: m.frames.map((x) => (x.id === fr.id ? { ...x, label: e.target.value } : x)) }))}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: fr.color || '#9cb2ca',
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    letterSpacing: '0.09em',
+                    textTransform: 'uppercase',
+                    padding: 0,
+                  }}
                 />
-                <div style={{ display: 'flex', gap: 2 }}>
-                  <button type="button" className="rk-btn-icon" style={{ width: 20, height: 20 }} title="Connect card" onClick={() => setConnectingFrom(node.id)}>
-                    <Link2 size={11} />
-                  </button>
-                  <button type="button" className="rk-btn-icon" style={{ width: 20, height: 20 }} title="Remove card" onClick={() => removeCard(node.id)}>
-                    <X size={11} />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => removeFrame(fr.id)}
+                  title="Delete group"
+                  style={{ color: 'var(--text-faint)', padding: 2 }}
+                >
+                  <X size={13} />
+                </button>
               </div>
-              <textarea
-                value={node.body}
-                rows={3}
-                onChange={(e) =>
-                  patchMap((m) => ({
-                    ...m,
-                    nodes: m.nodes.map((n) => (n.id === node.id ? { ...n, body: e.target.value } : n)),
-                  }))
-                }
-                style={{ width: '100%', background: 'transparent', border: 'none', padding: 0, fontSize: 12, color: 'var(--text-primary)', resize: 'none', lineHeight: 1.4 }}
-              />
             </div>
-          );
-        })}
+          ))}
+
+          {/* Typed SVG Relationship Connectors */}
+          <svg
+            className="rk-casemap-svg"
+            style={{ position: 'absolute', left: -4000, top: -4000, width: 8000, height: 8000, overflow: 'visible', pointerEvents: 'none' }}
+          >
+            <g transform="translate(4000,4000)">
+              {mapLinks.map((l) => {
+                const a = nodeById.get(l.from);
+                const b = nodeById.get(l.to);
+                if (!a || !b) return null;
+                const ax = a.x + (a.width || 240) / 2;
+                const ay = a.y + (a.height || 120) / 2;
+                const bx = b.x + (b.width || 240) / 2;
+                const by = b.y + (b.height || 120) / 2;
+                const mx = (ax + bx) / 2;
+                const my = (ay + by) / 2 - 22;
+                const meta = EDGE_TYPE_MAP[l.type] || EDGE_TYPE_MAP.links;
+                return (
+                  <g key={l.id}>
+                    <path
+                      d={`M ${ax} ${ay} Q ${mx} ${my} ${bx} ${by}`}
+                      fill="none"
+                      stroke={meta.color}
+                      strokeWidth={2}
+                      strokeDasharray={meta.dash?.join(' ') || undefined}
+                      opacity={0.82}
+                    />
+                    <g
+                      transform={`translate(${(ax + 2 * mx + bx) / 4}, ${(ay + 2 * my + by) / 4})`}
+                      style={{ cursor: 'pointer', pointerEvents: 'auto' }}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        if (ev.shiftKey) {
+                          patchMap((m) => ({ ...m, links: m.links.filter((x) => x.id !== l.id) }));
+                          return;
+                        }
+                        const idx = EDGE_TYPES.findIndex((t) => t.id === l.type);
+                        const nextType = EDGE_TYPES[(idx + 1) % EDGE_TYPES.length].id;
+                        patchMap((m) => ({ ...m, links: m.links.map((x) => (x.id === l.id ? { ...x, type: nextType } : x)) }));
+                      }}
+                    >
+                      <rect x={-38} y={-10} width={76} height={20} rx={10} fill="#10131b" stroke={`${meta.color}aa`} strokeWidth={1} />
+                      <text textAnchor="middle" dominantBaseline="middle" fill={meta.color} fontSize={9.5} fontWeight={600}>
+                        {meta.label}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+
+          {/* Clean Modern Cards */}
+          {mapNodes.map((n) => {
+            const isSel = selectedId === n.id;
+            const isNote = n.kind === 'note';
+            const note = isNote ? noteMap.get(n.noteId) : null;
+            const dom = note ? domainMap.get(note.domainId) : null;
+            const accent = isNote ? dom?.color || '#c89b5a' : n.color || '#7b97ab';
+            const kindLabel = isNote ? (dom?.name || 'Note') : (n.kind || 'claim').toUpperCase();
+
+            return (
+              <div
+                key={n.id}
+                onPointerDown={(e) => handleCardPointerDown(e, n, 'node')}
+                onDoubleClick={() => isNote && note && openNote(note.id)}
+                style={{
+                  position: 'absolute',
+                  left: n.x,
+                  top: n.y,
+                  width: n.width || 244,
+                  minHeight: 112,
+                  borderRadius: 10,
+                  background: '#141720',
+                  border: `1px solid ${isSel || connectingFrom === n.id ? accent : 'rgba(255,255,255,0.1)'}`,
+                  borderTop: `3px solid ${accent}`,
+                  boxShadow: isSel ? `0 12px 30px rgba(0,0,0,0.55), 0 0 0 1px ${accent}55` : '0 8px 20px rgba(0,0,0,0.42)',
+                  padding: '9px 11px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  cursor: connectingFrom ? 'crosshair' : 'move',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontSize: 9.5, fontWeight: 600, letterSpacing: '0.09em', textTransform: 'uppercase', color: accent }}>
+                    {kindLabel}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                    {isNote && (
+                      <button
+                        type="button"
+                        title="Pull connected notes onto canvas"
+                        onClick={() => pullConnectedOntoMap(n)}
+                        style={{ padding: 3, color: 'var(--text-muted)', borderRadius: 4 }}
+                      >
+                        <Network size={12.5} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="Wire link to another card"
+                      onClick={() => setConnectingFrom(connectingFrom === n.id ? null : n.id)}
+                      style={{ padding: 3, color: connectingFrom === n.id ? '#f6d388' : 'var(--text-muted)', borderRadius: 4 }}
+                    >
+                      <Link2 size={12.5} />
+                    </button>
+                    {isNote && note && (
+                      <button
+                        type="button"
+                        title="Open in Notes Editor"
+                        onClick={() => openNote(note.id)}
+                        style={{ padding: 3, color: 'var(--text-muted)', borderRadius: 4 }}
+                      >
+                        <BookOpen size={12.5} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="Delete card"
+                      onClick={() => removeCard(n.id)}
+                      style={{ padding: 3, color: '#df8078', borderRadius: 4 }}
+                    >
+                      <Trash2 size={12.5} />
+                    </button>
+                  </div>
+                </div>
+
+                {isNote ? (
+                  <>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: '#f2ece1', lineHeight: 1.3 }}>
+                      {note?.title || 'Missing Note'}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                      {stripMarkdownExcerpt(note?.content || '', 95) || 'Double-click to edit note…'}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      value={n.title || ''}
+                      onChange={(e) => patchMap((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, title: e.target.value } : x)) }))}
+                      style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 13.5, fontWeight: 600, color: '#f2ece1' }}
+                    />
+                    <textarea
+                      value={n.body || ''}
+                      rows={3}
+                      onChange={(e) => patchMap((m) => ({ ...m, nodes: m.nodes.map((x) => (x.id === n.id ? { ...x, body: e.target.value } : x)) }))}
+                      style={{ background: 'rgba(0,0,0,0.22)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 6, padding: '5px 7px', fontSize: 11.5, color: 'var(--text-secondary)', resize: 'vertical', lineHeight: 1.4 }}
+                    />
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div
+          className="rk-hud-panel"
+          style={{ position: 'absolute', bottom: 12, right: 14, padding: '4px 10px', fontSize: 10.5, color: 'var(--text-muted)' }}
+        >
+          Click link label to cycle type · Shift+Click to delete link · Scroll to zoom
+        </div>
       </div>
     </div>
   );

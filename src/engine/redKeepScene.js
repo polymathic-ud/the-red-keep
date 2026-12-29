@@ -1023,7 +1023,9 @@ function buildIronBrazier(x, y, z, ironMat, bronzeMat, flameTex, disposables) {
 
 // ---------- Main Exported Red Keep Great Hall ----------
 
-export function buildRedKeepHall(scene, domains, domainFilter) {
+export function buildRedKeepHall(scene, domains, domainFilter, options = {}) {
+  const outerR = Math.max(96, options.outerRadius || 96);
+  const domeR = Math.max(210, outerR * 2.15);
   const disposables = [];
   const textures = [];
 
@@ -1198,7 +1200,7 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     fog: false,
   });
   disposables.push(skyMat);
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(210, 48, 32), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(domeR, 48, 32), skyMat);
   scene.add(skyDome);
 
   // ===== 0. Vast 3D Outer-Space Starfield (4,200 twinkling stars) =====
@@ -1213,7 +1215,7 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     new THREE.Color(0xffffff),
   ];
   for (let i = 0; i < starCount; i++) {
-    const r = 102 + Math.random() * 98;
+    const r = outerR * 1.08 + Math.random() * (domeR - outerR * 1.15);
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.acos(2 * Math.random() - 1);
     starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
@@ -1458,14 +1460,14 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
   const cosmicCenterZ = -2.5;
   const orbitRadii = [
     [29, 0.24, 0xc89b5a],
-    [44, 0.18, 0x8da0be],
-    [60, 0.14, 0xc89b5a],
-    [78, 0.11, 0x7b97ab],
-    [96, 0.08, 0xc89b5a],
+    [outerR * 0.45, 0.18, 0x8da0be],
+    [outerR * 0.63, 0.14, 0xc89b5a],
+    [outerR * 0.81, 0.11, 0x7b97ab],
+    [outerR, 0.09, 0xc89b5a],
   ];
   for (const [r, op, col] of orbitRadii) {
     const oRing = new THREE.Mesh(
-      new THREE.RingGeometry(r - 0.1, r + 0.1, 144),
+      new THREE.RingGeometry(r - 0.12, r + 0.12, 160),
       new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, side: THREE.DoubleSide, fog: false })
     );
     oRing.rotation.x = -Math.PI / 2;
@@ -1475,7 +1477,7 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
 
   // Elevated thin celestial equatorial halo sweeping far above the sector rings
   const eqRing = new THREE.Mesh(
-    new THREE.TorusGeometry(62, 0.08, 8, 160),
+    new THREE.TorusGeometry(outerR * 0.64, 0.09, 8, 160),
     new THREE.MeshBasicMaterial({ color: 0x9ab0d4, transparent: true, opacity: 0.14, fog: false })
   );
   eqRing.rotation.x = Math.PI / 2 + 0.18;
@@ -1491,16 +1493,16 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     const edgeAngle = centerAngle - sectorStep / 2;
     const domColor = new THREE.Color(dom.color || '#c89b5a');
 
-    // Luminous radial spoke dividing outer-space sectors from r=23.5 out to r=96
+    // Luminous radial spoke dividing outer-space sectors from r=23.5 out to outerR
     const p1 = new THREE.Vector3(Math.cos(edgeAngle) * 23.5, -0.05, Math.sin(edgeAngle) * 23.5 + cosmicCenterZ);
-    const p2 = new THREE.Vector3(Math.cos(edgeAngle) * 96.0, -0.05, Math.sin(edgeAngle) * 96.0 + cosmicCenterZ);
+    const p2 = new THREE.Vector3(Math.cos(edgeAngle) * outerR, -0.05, Math.sin(edgeAngle) * outerR + cosmicCenterZ);
     const spokeGeo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
     const spokeMat = new THREE.LineBasicMaterial({ color: 0x9ea8bc, transparent: true, opacity: 0.24, fog: false });
     disposables.push(spokeGeo, spokeMat);
     scene.add(new THREE.Line(spokeGeo, spokeMat));
 
     // Faint translucent wedge ribbon tinting the outer rim of each Sector
-    const wedgeGeo = new THREE.RingGeometry(24.0, 94.0, 24, 1, -centerAngle - sectorStep * 0.46, sectorStep * 0.92);
+    const wedgeGeo = new THREE.RingGeometry(24.0, outerR - 2, 24, 1, -centerAngle - sectorStep * 0.46, sectorStep * 0.92);
     const wedgeMat = new THREE.MeshBasicMaterial({
       color: domColor,
       transparent: true,
@@ -1516,8 +1518,9 @@ export function buildRedKeepHall(scene, domains, domainFilter) {
     scene.add(wedge);
 
     // Floating Sector Beacon Pylon marking the sector's midpoint in space
-    const bx = Math.cos(centerAngle) * 44.0;
-    const bz = Math.sin(centerAngle) * 44.0 + cosmicCenterZ;
+    const beaconR = Math.max(44.0, outerR * 0.48);
+    const bx = Math.cos(centerAngle) * beaconR;
+    const bz = Math.sin(centerAngle) * beaconR + cosmicCenterZ;
     const isBehindThrone = Math.sin(centerAngle) < -0.65;
     const beacon = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.55, 0),

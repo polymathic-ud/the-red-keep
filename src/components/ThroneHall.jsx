@@ -10,6 +10,7 @@ import {
   Orbit,
   RotateCcw,
   Sparkles,
+  Trash2,
   Wand2,
   X,
   ZoomIn,
@@ -22,11 +23,9 @@ import { useVault } from '../state/VaultContext';
 import { ThroneHall3D } from './ThroneHall3D';
 
 /**
- * The centerpiece Red Keep Throne Hall.
- * Features BOTH:
- *  - 3D Sanctum (Three.js WebGL Great Hall with Iron Throne dais, braziers, rose window & 3D arcs)
- *  - 2D Constellation (High-DPI Canvas with Throne Radial, Organic Force & Maturity Tiers)
- * Plus BFS "Hidden Bridge" pathfinder, 1-click Auto-Weave, and live Node Inspector drawer.
+ * Centerpiece Red Keep Throne Room (3D) & Celestial 2D Knowledge Graph.
+ * Both modes auto-expand for thousands of sources and pull your selected
+ * relationship thread into a wide, readable focal arc while fading unrelated notes.
  */
 export function ThroneHall() {
   const {
@@ -38,10 +37,12 @@ export function ThroneHall() {
     tagFilter,
     openNote,
     openOrForgeByTitle,
+    deleteNote,
     createCouncilSession,
     autoWeaveVault,
     autoWeaveNote,
     setTagFilter,
+    showToast,
   } = useVault();
 
   const canvasRef = useRef(null);
@@ -143,36 +144,36 @@ export function ThroneHall() {
         const baseRad = (angleDeg * Math.PI) / 180;
         const members = domGroups.get(rawIdx >= 0 ? note.domainId : domains[0]?.id) || [note];
         const pos = Math.max(0, members.indexOf(note));
+        const count = Math.max(1, members.length);
 
-        // Generous angular sector scaled to number of Chambers + multi-ring stagger when a Chamber holds many Scrolls
         const sectorRad = (Math.PI * 2) / domCount;
-        const maxArc = Math.min(sectorRad * 0.78, Math.max(0.45, members.length * 0.24));
-        const rows = members.length > 6 ? 3 : members.length > 3 ? 2 : 1;
-        const row = pos % rows;
-        const col = Math.floor(pos / rows);
-        const colCount = Math.ceil(members.length / rows);
-        const offset = colCount <= 1 ? 0 : ((col / (colCount - 1)) - 0.5) * maxArc;
-
+        const arcSpread = sectorRad * 0.78;
+        const golden = (pos * 0.61803398875) % 1;
+        const scale = Math.max(1, Math.sqrt(visibleNotes.length / 18));
+        const bandT = count <= 1 ? 0.35 : (pos + 0.5) / count;
         const matRank = MATURITY_MAP[note.maturity]?.rank || 1;
-        const baseRing = note.pinned ? 112 : Math.max(122, 268 - matRank * 30);
-        const ringRadius = baseRing + (row - (rows - 1) / 2) * 52;
-        tx = Math.cos(baseRad + offset) * ringRadius * 1.18;
-        ty = Math.sin(baseRad + offset) * ringRadius * 0.76 + 16;
+        const innerR = 135 * scale;
+        const outerR = Math.max(300, 295 * scale);
+        const ringRadius = innerR + Math.sqrt(bandT) * (outerR - innerR) + (4 - matRank) * 14;
+        const angle = baseRad + (golden - 0.5) * arcSpread;
+        tx = Math.cos(angle) * ringRadius * 1.15;
+        ty = Math.sin(angle) * ringRadius * 0.82 + 12;
       } else if (layoutMode === 'tiers') {
         const stageIdx = MATURITY_STAGES.findIndex((m) => m.id === note.maturity);
         const col = stageIdx >= 0 ? stageIdx : 0;
         const colMembers = tierGroups.get(note.maturity) || [note];
         const pos = colMembers.indexOf(note);
-        tx = (col - 1.5) * 232;
-        const topStart = -158;
-        const step = colMembers.length <= 1 ? 0 : Math.min(54, 345 / (colMembers.length - 1));
-        ty = colMembers.length <= 1 ? 20 : topStart + pos * step;
+        tx = (col - 1.5) * 248;
+        const totalH = Math.max(360, colMembers.length * 46);
+        const topStart = -totalH / 2 + 24;
+        const step = colMembers.length <= 1 ? 0 : totalH / (colMembers.length - 1);
+        ty = colMembers.length <= 1 ? 16 : topStart + pos * step;
       } else {
-        // Seed force layout generously spaced across an ellipse
         const domIdx = Math.max(0, domains.findIndex((d) => d.id === note.domainId));
         const a = (domIdx / Math.max(1, domains.length)) * Math.PI * 2 + (idx * 0.48);
-        tx = prev?.x ?? Math.cos(a) * 250;
-        ty = prev?.y ?? Math.sin(a) * 165;
+        const r = Math.max(250, Math.sqrt(visibleNotes.length) * 62);
+        tx = prev?.x ?? Math.cos(a) * r;
+        ty = prev?.y ?? Math.sin(a) * r * 0.72;
       }
 
       return {
@@ -290,80 +291,122 @@ export function ThroneHall() {
         }
       }
 
-      // Draw frame
+      // Crisp deep cosmic dot-grid backdrop (clean modern replacement for old static image)
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#070910';
+      ctx.fillRect(0, 0, w, h);
+
+      const gridStep = Math.max(18, 36 * cam.zoom);
+      const offX = ((w / 2 + cam.x) % gridStep + gridStep) % gridStep;
+      const offY = ((h / 2 + cam.y) % gridStep + gridStep) % gridStep;
+      ctx.fillStyle = 'rgba(180, 198, 224, 0.11)';
+      for (let gx = offX; gx < w; gx += gridStep) {
+        for (let gy = offY; gy < h; gy += gridStep) {
+          ctx.fillRect(gx, gy, 1.4, 1.4);
+        }
+      }
 
       ctx.translate(w / 2 + cam.x, h / 2 + cam.y);
       ctx.scale(cam.zoom, cam.zoom);
 
-      // Architectural backdrop guides
+      const scale2d = Math.max(1, Math.sqrt(Math.max(1, nodes.length) / 18));
+
+      // Architectural Sectoral Backdrop Guides
       if (layoutMode === 'radial') {
-        // Engraved antique-bronze concentric sanctum rings centered slightly below top HUD
         ctx.save();
-        for (const r of [112, 198, 272]) {
+        const domCount = Math.max(1, domains.length);
+        const sectorRad = (Math.PI * 2) / domCount;
+        const maxR = 320 * scale2d;
+
+        // Subtle tinted sector wedges + radial dividing spokes
+        domains.forEach((dom, domIdx) => {
+          const centerRad = (domIdx / domCount) * Math.PI * 2 - Math.PI / 2;
+          const startRad = centerRad - sectorRad / 2;
+          const isDim = domainFilter && domainFilter !== dom.id;
+
           ctx.beginPath();
-          ctx.ellipse(0, 16, r * 1.12, r * 0.72, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = r === 112 ? 'rgba(200, 155, 90, 0.22)' : 'rgba(200, 155, 90, 0.08)';
-          ctx.lineWidth = r === 112 ? 1.2 : 1;
-          if (r === 198) ctx.setLineDash([4, 8]);
-          else ctx.setLineDash([]);
+          ctx.ellipse(0, 12, maxR * 1.15, maxR * 0.82, 0, startRad, startRad + sectorRad);
+          ctx.lineTo(0, 12);
+          ctx.closePath();
+          ctx.fillStyle = dom.color || '#c89b5a';
+          ctx.globalAlpha = isDim ? 0.01 : 0.04;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(0, 12);
+          ctx.lineTo(Math.cos(startRad) * maxR * 1.18, Math.sin(startRad) * maxR * 0.84 + 12);
+          ctx.strokeStyle = 'rgba(180, 198, 224, 0.16)';
+          ctx.globalAlpha = 1;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          // Outer sector pill label (scales cleanly with node count!)
+          const lx = Math.cos(centerRad) * (maxR * 1.18 + 38);
+          const ly = Math.sin(centerRad) * (maxR * 0.84 + 28) + 12;
+          const secCount = nodes.filter((n) => n.note.domainId === dom.id).length;
+          const label = `${dom.name.toUpperCase()} · ${secCount}`;
+          ctx.font = '600 10.5px Inter, -apple-system, sans-serif';
+          const tw = ctx.measureText(label).width;
+          ctx.fillStyle = 'rgba(12, 15, 22, 0.82)';
+          ctx.strokeStyle = `${dom.color}55`;
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = isDim ? 0.25 : 0.92;
+          ctx.beginPath();
+          ctx.roundRect(lx - tw / 2 - 9, ly - 10, tw + 18, 20, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = dom.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, lx, ly);
+          ctx.globalAlpha = 1;
+        });
+
+        // Concentric orbital guides
+        for (const rMult of [0.42, 0.72, 1.0]) {
+          ctx.beginPath();
+          ctx.ellipse(0, 12, maxR * 1.15 * rMult, maxR * 0.82 * rMult, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = rMult === 0.42 ? 'rgba(200, 155, 90, 0.26)' : 'rgba(160, 180, 210, 0.1)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash(rMult === 0.72 ? [5, 8] : []);
           ctx.stroke();
         }
         ctx.setLineDash([]);
 
-        // Chamber sector labels evenly spaced around 360° regardless of how many Chambers exist
-        domains.forEach((dom, domIdx) => {
-          const angleDeg = (domIdx / Math.max(1, domains.length)) * 360 - 90;
-          const rad = (angleDeg * Math.PI) / 180;
-          const lx = Math.cos(rad) * 355;
-          const ly = Math.sin(rad) * 232 + 16;
-          ctx.font = '500 10px Cinzel, Georgia, serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = dom.color;
-          ctx.globalAlpha = domainFilter && domainFilter !== dom.id ? 0.25 : 0.82;
-          ctx.fillText(dom.name.toUpperCase(), lx, ly);
-          ctx.globalAlpha = 1;
-        });
-
-        // Subtle central Throne apex glow & emblem ring
-        const grad = ctx.createRadialGradient(0, 16, 4, 0, 16, 68);
-        grad.addColorStop(0, 'rgba(200, 155, 90, 0.20)');
-        grad.addColorStop(0.45, 'rgba(196, 69, 61, 0.08)');
+        // Clean central hub marker
+        const grad = ctx.createRadialGradient(0, 12, 4, 0, 12, 58);
+        grad.addColorStop(0, 'rgba(200, 155, 90, 0.2)');
         grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.arc(0, 16, 68, 0, Math.PI * 2);
+        ctx.arc(0, 12, 58, 0, Math.PI * 2);
         ctx.fill();
-        ctx.font = '600 9px Cinzel, Georgia, serif';
-        ctx.fillStyle = 'rgba(224, 187, 128, 0.56)';
+        ctx.font = '600 9px Inter, sans-serif';
+        ctx.fillStyle = 'rgba(224, 187, 128, 0.65)';
         ctx.textAlign = 'center';
-        ctx.fillText('IRON THRONE', 0, 14);
-        ctx.font = '400 8px Inter, sans-serif';
-        ctx.fillStyle = 'rgba(185, 170, 151, 0.40)';
-        ctx.fillText('CORE DECREES', 0, 26);
+        ctx.fillText('FOCUS HUB', 0, 12);
         ctx.restore();
       } else if (layoutMode === 'tiers') {
         ctx.save();
+        const colH = Math.max(460, ...MATURITY_STAGES.map((st) => nodes.filter((n) => n.note.maturity === st.id).length * 48 + 90));
         MATURITY_STAGES.forEach((stage, i) => {
-          const cx = (i - 1.5) * 232;
-          ctx.fillStyle = 'rgba(22, 18, 15, 0.42)';
-          ctx.strokeStyle = 'rgba(200, 155, 90, 0.12)';
+          const cx = (i - 1.5) * 248;
+          ctx.fillStyle = 'rgba(16, 19, 28, 0.62)';
+          ctx.strokeStyle = `${stage.color}33`;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.roundRect(cx - 104, -242, 208, 496, 10);
+          ctx.roundRect(cx - 110, -colH / 2 - 22, 220, colH + 44, 12);
           ctx.fill();
           ctx.stroke();
 
-          ctx.font = '600 11px Cinzel, Georgia, serif';
+          ctx.font = '600 11px Inter, sans-serif';
           ctx.textAlign = 'center';
           ctx.fillStyle = stage.color;
-          ctx.fillText(stage.label.toUpperCase(), cx, -218);
+          ctx.fillText(stage.label.toUpperCase(), cx, -colH / 2 + 2);
           ctx.font = '400 9.5px Inter, sans-serif';
-          ctx.fillStyle = 'rgba(185,170,151,0.55)';
-          ctx.fillText(stage.sublabel, cx, -200);
+          ctx.fillStyle = 'rgba(185, 194, 210, 0.58)';
+          ctx.fillText(stage.sublabel, cx, -colH / 2 + 18);
         });
         ctx.restore();
       }
@@ -654,6 +697,7 @@ export function ThroneHall() {
           threadDepth={threadDepth}
           onSelectId={setSelectedId}
           onOpenNote={openNote}
+          onFocusSector={(domId) => setCameraPreset({ mode: 'sector', domainId: domId, ts: Date.now() })}
           showLabels={showLabels}
           showNodes={showNodes}
           bridgePath={bridgePath}
@@ -666,8 +710,6 @@ export function ThroneHall() {
         />
       ) : (
         <>
-          <div className={`rk-throne-backdrop ${layoutMode !== 'radial' ? 'subtle' : ''}`} />
-          <div className="rk-throne-vignette" />
           <canvas
             ref={canvasRef}
             className="rk-graph-canvas"
@@ -697,6 +739,7 @@ export function ThroneHall() {
               <button type="button" id="btn-cam-sanctum" onClick={() => setCameraPreset({ mode: 'sanctum', ts: Date.now() })}>Sanctum</button>
               <button type="button" id="btn-cam-cosmos" onClick={() => setCameraPreset({ mode: 'cosmos', ts: Date.now() })}>Cosmos</button>
               <button type="button" id="btn-cam-throne" onClick={() => setCameraPreset({ mode: 'throne', ts: Date.now() })}>Throne</button>
+              <button type="button" id="btn-cam-under" onClick={() => setCameraPreset({ mode: 'under', ts: Date.now() })} title="View from beneath the platform looking up">Under</button>
               <button type="button" className={autoDrift ? 'active' : ''} onClick={() => setAutoDrift((v) => !v)} title="Gentle slow orbital drift">
                 <Orbit size={12} /> Drift
               </button>
@@ -704,13 +747,13 @@ export function ThroneHall() {
           ) : (
             <div className="rk-seg rk-hud-panel">
               <button type="button" className={layoutMode === 'radial' ? 'active' : ''} onClick={() => setLayoutMode('radial')}>
-                <Sparkles size={12} /> Radial
+                <Sparkles size={12} /> Sectors
               </button>
               <button type="button" className={layoutMode === 'force' ? 'active' : ''} onClick={() => setLayoutMode('force')}>
                 <Network size={12} /> Force
               </button>
               <button type="button" className={layoutMode === 'tiers' ? 'active' : ''} onClick={() => setLayoutMode('tiers')}>
-                <Maximize2 size={12} /> Tiers
+                <Maximize2 size={12} /> Stages
               </button>
             </div>
           )}
@@ -750,7 +793,7 @@ export function ThroneHall() {
             <button type="button" className={edgeTypeFilter === 'all' ? 'active' : ''} onClick={() => setEdgeTypeFilter('all')}>All</button>
             <button type="button" className={edgeTypeFilter === 'typed' ? 'active' : ''} onClick={() => setEdgeTypeFilter('typed')}>Typed</button>
             <button type="button" className={edgeTypeFilter === 'tension' ? 'active' : ''} onClick={() => setEdgeTypeFilter('tension')}>
-              Tensions ({vaultIndex.contradictions.length})
+              Conflicts ({vaultIndex.contradictions.length})
             </button>
           </div>
         </div>
@@ -760,11 +803,11 @@ export function ThroneHall() {
             type="button"
             id="btn-autoweave"
             className="rk-btn rk-hud-panel rk-btn-bronze"
-            title="Analyze all Scrolls and auto-create typed semantic relationships"
+            title="Analyze all notes and auto-create typed semantic relationships"
             onClick={() => autoWeaveVault()}
           >
             <Wand2 size={13} />
-            Auto-Weave
+            Auto-Link
           </button>
 
           <button
@@ -830,19 +873,19 @@ export function ThroneHall() {
       {!bridgeOpen && (
         <div className="rk-throne-stats rk-hud-panel">
           <div className="rk-stat-mini">
-            <span>Scrolls</span>
+            <span>Notes</span>
             <strong>{notes.length}</strong>
           </div>
           <div className="rk-stat-mini">
-            <span>Connections</span>
+            <span>Links</span>
             <strong>{vaultIndex.edges.length}</strong>
           </div>
           <div className="rk-stat-mini">
-            <span>Decrees</span>
+            <span>Finals</span>
             <strong style={{ color: 'var(--bronze-light)' }}>{decreeCount}</strong>
           </div>
           <div className="rk-stat-mini">
-            <span>Tensions</span>
+            <span>Conflicts</span>
             <strong style={{ color: vaultIndex.contradictions.length ? '#df7268' : 'var(--text-primary)' }}>
               {vaultIndex.contradictions.length}
             </strong>
@@ -856,14 +899,14 @@ export function ThroneHall() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', flexWrap: 'nowrap' }}>
             <GitBranch size={14} style={{ color: 'var(--bronze-light)', flexShrink: 0 }} />
             <select value={bridgeA} onChange={(e) => setBridgeA(e.target.value)} style={{ flex: 1, minWidth: 130, maxWidth: 220, padding: '5px 8px', fontSize: 12 }}>
-              <option value="">Origin scroll…</option>
+              <option value="">Origin note…</option>
               {notes.map((n) => (
                 <option key={n.id} value={n.id}>{n.title}</option>
               ))}
             </select>
             <ArrowRight size={13} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
             <select value={bridgeB} onChange={(e) => setBridgeB(e.target.value)} style={{ flex: 1, minWidth: 130, maxWidth: 220, padding: '5px 8px', fontSize: 12 }}>
-              <option value="">Destination scroll…</option>
+              <option value="">Destination note…</option>
               {notes.map((n) => (
                 <option key={n.id} value={n.id}>{n.title}</option>
               ))}
@@ -877,7 +920,7 @@ export function ThroneHall() {
               type="button"
               className="rk-btn-icon"
               style={{ width: 24, height: 24, flexShrink: 0 }}
-              title="Close Hidden Bridge"
+              title="Close pathfinder"
               onClick={() => { setBridgeOpen(false); setBridgeA(''); setBridgeB(''); }}
             >
               <X size={13} />
@@ -905,7 +948,7 @@ export function ThroneHall() {
         </div>
       )}
 
-      {/* Edge Legend (when drawer closed & bridge closed) */}
+      {/* Edge Legend + Maneuverability Hint */}
       {!selectedNote && !bridgeOpen && (
         <div className="rk-legend-strip rk-hud-panel">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -917,7 +960,11 @@ export function ThroneHall() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ width: 10, height: 0, borderTop: '2px dotted #d4a359', display: 'inline-block' }} /> Inspires
           </span>
-          <span style={{ color: 'var(--text-faint)' }}>Double-click node to open</span>
+          {viewDim === '3d' ? (
+            <span style={{ color: 'var(--text-faint)' }}>Drag 360° · Right-drag pan · WASD + Q/E fly · Click sector to warp</span>
+          ) : (
+            <span style={{ color: 'var(--text-faint)' }}>Click node for thread · Double-click to open</span>
+          )}
         </div>
       )}
 
@@ -937,7 +984,7 @@ export function ThroneHall() {
                 <X size={14} />
               </button>
             </div>
-            <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 16.5, fontWeight: 600, letterSpacing: '0.03em' }}>
+            <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 600 }}>
               {selectedNote.title}
             </h2>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
@@ -948,7 +995,7 @@ export function ThroneHall() {
                 {selectedConnections.length} links
               </span>
               <span className="rk-chip rk-chip-mono">
-                PR {Math.round((vaultIndex.centrality.get(selectedNote.id) || 0) * 100)}
+                Rank {Math.round((vaultIndex.centrality.get(selectedNote.id) || 0) * 100)}
               </span>
             </div>
           </div>
@@ -971,14 +1018,14 @@ export function ThroneHall() {
 
             <div className="rk-section-box">
               <div className="rk-section-title">
-                <span>Connected Scrolls ({selectedConnections.length})</span>
+                <span>Connected Notes ({selectedConnections.length})</span>
               </div>
               {selectedConnections.length === 0 ? (
                 <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>
-                  Currently an unlinked orphan. Open in the Codex or run a Small Council collision to integrate it.
+                  No connections yet. Click Auto-Link below or open in Notes Editor to link it.
                 </div>
               ) : (
-                selectedConnections.slice(0, 8).map((c) => (
+                selectedConnections.slice(0, 10).map((c) => (
                   <button
                     key={`${c.edge.id}-${c.isOut}`}
                     type="button"
@@ -1009,7 +1056,7 @@ export function ThroneHall() {
             {selectedRelated.length > 0 && (
               <div className="rk-section-box">
                 <div className="rk-section-title">
-                  <span>Unlinked Semantic Echoes</span>
+                  <span>Related Unlinked Notes</span>
                 </div>
                 {selectedRelated.map((r) => (
                   <button
@@ -1032,12 +1079,12 @@ export function ThroneHall() {
 
           <div className="rk-node-drawer-footer">
             <button type="button" className="rk-btn rk-btn-primary" style={{ flex: 1 }} onClick={() => openNote(selectedNote.id)}>
-              <BookOpen size={13.5} /> Open in Codex
+              <BookOpen size={13.5} /> Edit Note
             </button>
             <button
               type="button"
               className="rk-btn"
-              title="Auto-Weave semantic relationships for this Scroll"
+              title="Auto-Link related notes"
               onClick={() => autoWeaveNote(selectedNote.id)}
             >
               <Wand2 size={13.5} />
@@ -1045,21 +1092,21 @@ export function ThroneHall() {
             <button
               type="button"
               className="rk-btn rk-btn-bronze"
-              title="Convene Small Council on this scroll"
+              title="Open in Debate Lab"
               onClick={() =>
                 createCouncilSession({
-                  title: `Interrogating: ${selectedNote.title}`,
-                  question: `Stress-test and expand "${selectedNote.title}" across creative, systems, and critical lenses.`,
+                  title: `Analysis: ${selectedNote.title}`,
+                  question: `Stress-test and expand "${selectedNote.title}" across argument, evidence, and counter-case angles.`,
                   focusNoteIds: [selectedNote.id],
                 })
               }
             >
-              <MessageSquareText size={13.5} /> Council
+              <MessageSquareText size={13.5} />
             </button>
             <button
               type="button"
               className="rk-btn"
-              title="Set as Bridge origin"
+              title="Find path to another note"
               onClick={() => {
                 if (!bridgeA) setBridgeA(selectedNote.id);
                 else setBridgeB(selectedNote.id);
@@ -1067,6 +1114,20 @@ export function ThroneHall() {
               }}
             >
               <GitBranch size={13.5} />
+            </button>
+            <button
+              type="button"
+              className="rk-btn"
+              title="Move note to Trash"
+              style={{ color: '#df8078', borderColor: 'rgba(223,128,120,0.35)' }}
+              onClick={async () => {
+                const title = selectedNote.title;
+                await deleteNote(selectedNote.id);
+                setSelectedId(null);
+                showToast?.(`Moved «${title}» to Trash (Settings → Trash to restore)`);
+              }}
+            >
+              <Trash2 size={13.5} />
             </button>
           </div>
         </aside>

@@ -274,23 +274,20 @@ export function ArchiveForge() {
         {/* Header & Tabs */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div className="rk-seg">
-            <button type="button" className={tab === 'pipeline' ? 'active' : ''} onClick={() => setTab('pipeline')}>
-              Pipeline ({notes.length})
-            </button>
             <button type="button" className={tab === 'ledger' ? 'active' : ''} onClick={() => setTab('ledger')}>
-              Ledger Table
+              Table ({notes.length})
+            </button>
+            <button type="button" className={tab === 'pipeline' ? 'active' : ''} onClick={() => setTab('pipeline')}>
+              Pipeline
             </button>
             <button type="button" id="btn-tab-sources" className={tab === 'sources' ? 'active' : ''} onClick={() => setTab('sources')}>
-              Sources ({sourcedNotes.length})
+              Authorities ({sourcedNotes.length})
             </button>
             <button type="button" id="btn-tab-recall" className={tab === 'recall' ? 'active' : ''} onClick={() => { setTab('recall'); setCardFlipped(false); }}>
-              Recall ({recallQueue.length})
+              Flashcards ({recallQueue.length})
             </button>
             <button type="button" className={tab === 'diagnostics' ? 'active' : ''} onClick={() => setTab('diagnostics')}>
-              Diagnostics
-            </button>
-            <button type="button" className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
-              Queue ({reviewQueue.length})
+              Health
             </button>
           </div>
 

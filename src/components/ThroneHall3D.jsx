@@ -5,16 +5,39 @@ import { EDGE_TYPE_MAP, MATURITY_MAP } from '../db/schema';
 import { buildRedKeepHall, createHallEnvironment } from '../engine/redKeepScene';
 
 const COSMIC_CENTER_Z = -2.5;
-const THRONE_CROWN_POS = new THREE.Vector3(0, 6.2, -11.4);
+const THRONE_CROWN_POS = new THREE.Vector3(0, 8.0, -10.2);
 const MAX_THREAD_NODES = 32;
 const MAX_REST_LABELS = 56;
 
+// Simple fast screen-space vertical de-collision so active thread labels stay razor readable
+function resolveLabelCollisions(labels) {
+  const sorted = [...labels].sort((a, b) => a.y - b.y);
+  const placed = [];
+  for (const lbl of sorted) {
+    if (lbl.isDomain) {
+      placed.push(lbl);
+      continue;
+    }
+    let y = lbl.y;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const hit = placed.find(
+        (p) => !p.isDomain && Math.abs(p.x - lbl.x) < 150 && Math.abs(p.y - y) < 24
+      );
+      if (!hit) break;
+      y = hit.y + 26;
+    }
+    placed.push({ ...lbl, y });
+  }
+  return placed;
+}
+
 /**
- * Interactive Celestial Red Keep Sanctum & Outer-Space Sectoral Knowledge Graph (Three.js).
- *  - Designed for thousands of sources via GPU InstancedMesh + single LineSegments buffers.
- *  - Unfocused sources rest cleanly in outer-space sectoral orbital rings.
- *  - Selecting any source (or Bridge path) physically sweeps its entire relationship thread
- *    right THROUGH / across the HBO Iron Throne crown while unrelated sources recede into space.
+ * Interactive 3D Red Keep Sanctum & Expanding Outer-Space Sectoral Observatory.
+ *  - Full 360° lateral AND vertical orbit/pan (can soar above, around, and beneath the Sanctum)
+ *  - WASD / Arrow / Q & E free flight across deep space
+ *  - Auto-expanding outer-space radius (zero clumping even with thousands of sources)
+ *  - Click any source to pull its relationship thread wide & readable right across the Throne
+ *  - Click any Sector label to warp smoothly out into that Sector cluster
  */
 export function ThroneHall3D({
   visibleNotes,
@@ -26,6 +49,7 @@ export function ThroneHall3D({
   threadDepth = 1,
   onSelectId,
   onOpenNote,
+  onFocusSector,
   showLabels,
   showNodes = true,
   bridgePath,
@@ -53,6 +77,7 @@ export function ThroneHall3D({
     camTargetPos: null,
     camTargetLook: null,
     autoDrift,
+    sectorAnchors: [],
   });
 
   useEffect(() => {
@@ -67,22 +92,42 @@ export function ThroneHall3D({
     stateRef.current.autoDrift = autoDrift;
   }, [selectedId, threadDepth, showLabels, showNodes, bridgePath, bridgeSet, bridgeEdgeSet, vaultIndex, autoDrift]);
 
-  // Camera presets for the vast Celestial Sanctum
+  // Dynamic universe scale so hundreds/thousands of sources expand organically with generous spacing!
+  const outerRadius = useMemo(() => {
+    return Math.max(96, Math.round(62 + Math.sqrt(Math.max(1, visibleNotes.length)) * 8.2));
+  }, [visibleNotes.length]);
+
+  // Camera presets including full vertical Under view & Warp-to-Sector!
   useEffect(() => {
     if (!cameraPreset) return;
     if (cameraPreset.mode === 'sanctum' || cameraPreset.mode === 'nave') {
       stateRef.current.camTargetPos = new THREE.Vector3(0, 14.5, 42.0);
       stateRef.current.camTargetLook = new THREE.Vector3(0, 4.8, -10.5);
     } else if (cameraPreset.mode === 'cosmos' || cameraPreset.mode === 'top') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 58.0, 68.0);
+      const dist = Math.max(72, outerRadius * 0.85);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, dist * 0.72, dist * 0.84);
       stateRef.current.camTargetLook = new THREE.Vector3(0, 1.5, COSMIC_CENTER_Z);
+    } else if (cameraPreset.mode === 'under') {
+      stateRef.current.camTargetPos = new THREE.Vector3(18, -22, 46);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 4.5, -6);
     } else if (cameraPreset.mode === 'throne') {
-      stateRef.current.camTargetPos = new THREE.Vector3(0, 4.6, -2.6);
-      stateRef.current.camTargetLook = new THREE.Vector3(0, 5.1, -12.6);
+      stateRef.current.camTargetPos = new THREE.Vector3(0, 5.2, 6.5);
+      stateRef.current.camTargetLook = new THREE.Vector3(0, 6.2, -11.5);
+    } else if (cameraPreset.mode === 'sector' && cameraPreset.domainId) {
+      const anchor = stateRef.current.sectorAnchors.find((a) => a.id === `dom_${cameraPreset.domainId}`);
+      if (anchor) {
+        const dir = new THREE.Vector3(anchor.pos.x, 0, anchor.pos.z - COSMIC_CENTER_Z).normalize();
+        stateRef.current.camTargetPos = new THREE.Vector3(
+          anchor.pos.x + dir.x * 24,
+          anchor.pos.y + 18,
+          anchor.pos.z + dir.z * 24
+        );
+        stateRef.current.camTargetLook = anchor.pos.clone();
+      }
     }
-  }, [cameraPreset]);
+  }, [cameraPreset, outerRadius]);
 
-  // Outer-space Sectoral Constellation resting positions (scales cleanly to thousands of sources!)
+  // Auto-expanding 3D Sectoral Constellation layout with zero clumping!
   const layout3D = useMemo(() => {
     const domGroups = new Map();
     for (const d of domains) domGroups.set(d.id, []);
@@ -94,6 +139,8 @@ export function ThroneHall3D({
     const domCount = Math.max(1, domains.length);
     const sectorStep = (Math.PI * 2) / domCount;
     const nodeIndexMap = new Map();
+    const sectorCounts = new Map();
+    for (const d of domains) sectorCounts.set(d.id, (domGroups.get(d.id) || []).length);
 
     const nodes = visibleNotes.map((note, idx) => {
       const rawIdx = domains.findIndex((d) => d.id === note.domainId);
@@ -103,30 +150,32 @@ export function ThroneHall3D({
       const posInSector = Math.max(0, members.indexOf(note));
       const count = Math.max(1, members.length);
 
-      // Deterministic pseudo-random spread for organic star-cluster depth
       const seed = (posInSector + 1) * 127.1 + (domIdx + 1) * 311.7;
       const hash = (k) => {
         const v = Math.sin(seed + k * 74.7) * 43758.5453;
         return v - Math.floor(v);
       };
 
-      // Multi-ring radial distribution across outer space (r = 28..88)
-      const bandT = count <= 1 ? 0.25 : posInSector / count;
+      // Golden-angle Fibonacci spacing across radial + vertical shells (scales cleanly to thousands!)
+      const bandT = count <= 1 ? 0.3 : (posInSector + 0.5) / count;
       const goldenFrac = (posInSector * 0.61803398875) % 1;
-      const arcSpread = sectorStep * 0.78;
+      const arcSpread = sectorStep * 0.8;
       const angle = centerAngle + (goldenFrac - 0.5) * arcSpread;
-      const radius = count <= 12
-        ? 30 + bandT * 24 + (hash(1) - 0.5) * 4
-        : 28 + Math.sqrt(bandT) * 58 + (hash(1) - 0.5) * 3;
+      const minR = 30;
+      const maxR = Math.max(66, outerRadius * 0.92);
+      const radius = minR + Math.sqrt(bandT) * (maxR - minR);
 
+      // Generous 3D vertical layering so neighboring sources never stick side-by-side
       const matRank = MATURITY_MAP[note.maturity]?.rank || 1;
+      const shellSpread = count > 24 ? Math.min(34, 8 + Math.sqrt(count) * 2.2) : 9;
+      const y = (hash(2) - 0.5) * shellSpread + (matRank - 2) * 2.8 + 4.5;
+
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius + COSMIC_CENTER_Z;
-      const y = 1.6 + matRank * 1.45 + (hash(2) - 0.5) * (count > 40 ? 11 : 4.5);
 
       const cent = vaultIndex.centrality.get(note.id) || 0.2;
       const deg = vaultIndex.undirMap.get(note.id)?.size || 0;
-      const baseSize = 0.28 + Math.min(0.42, cent * 0.24 + deg * 0.022) + (note.maturity === 'decree' ? 0.14 : 0);
+      const baseSize = 0.32 + Math.min(0.46, cent * 0.26 + deg * 0.022) + (note.maturity === 'decree' ? 0.14 : 0);
       const domain = domainMap.get(note.domainId) || domains[0];
 
       const restPos = new THREE.Vector3(x, y, z);
@@ -148,8 +197,8 @@ export function ThroneHall3D({
       };
     });
 
-    return { nodes, nodeIndexMap };
-  }, [visibleNotes, domains, domainMap, vaultIndex]);
+    return { nodes, nodeIndexMap, sectorCounts };
+  }, [visibleNotes, domains, domainMap, vaultIndex, outerRadius]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -174,21 +223,24 @@ export function ThroneHall3D({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x03050c);
-    scene.fog = new THREE.FogExp2(0x050712, 0.0042);
+    scene.fog = new THREE.FogExp2(0x050712, Math.max(0.0018, 0.42 / outerRadius));
 
     const envRT = createHallEnvironment(renderer);
     scene.environment = envRT.texture;
 
-    const camera = new THREE.PerspectiveCamera(48, w / h, 0.2, 420);
+    const farClip = Math.max(480, outerRadius * 5.2);
+    const camera = new THREE.PerspectiveCamera(48, w / h, 0.2, farClip);
     camera.position.set(0, 14.5, 42.0);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.055;
-    controls.maxDistance = 112;
-    controls.minDistance = 4.8;
-    controls.minPolarAngle = 0.12;
-    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    controls.dampingFactor = 0.06;
+    controls.screenSpacePanning = true; // True lateral + vertical panning!
+    controls.maxDistance = outerRadius * 1.45;
+    controls.minDistance = 4.2;
+    // FULL 360° lateral AND vertical orbit (can fly over top AND underneath!)
+    controls.minPolarAngle = 0.04;
+    controls.maxPolarAngle = Math.PI - 0.06;
     controls.target.set(0, 4.8, -10.5);
     controls.update();
 
@@ -197,6 +249,28 @@ export function ThroneHall3D({
       stateRef.current.camTargetLook = null;
     };
     controls.addEventListener('start', cancelGlide);
+
+    // ===== Keyboard Free-Flight (WASD / Arrows / Q & E vertical / R reset) =====
+    const keysDown = new Set();
+    const isTypingTarget = (el) =>
+      el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+
+    const onKeyDown = (ev) => {
+      if (isTypingTarget(document.activeElement)) return;
+      const k = ev.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        keysDown.add(k);
+        cancelGlide();
+      } else if (k === 'r') {
+        stateRef.current.camTargetPos = new THREE.Vector3(0, 14.5, 42.0);
+        stateRef.current.camTargetLook = new THREE.Vector3(0, 4.8, -10.5);
+      } else if (k === 'escape') {
+        onSelectId?.(null);
+      }
+    };
+    const onKeyUp = (ev) => keysDown.delete(ev.key.toLowerCase());
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     // ===== Cinematic Sanctuary + Cosmic Rim Lighting =====
     scene.add(new THREE.AmbientLight(0x524658, 0.85));
@@ -224,10 +298,11 @@ export function ThroneHall3D({
     scene.add(throneRimLeft);
 
     // ===== Build Grand Celestial Red Keep Sanctum =====
-    const hall = buildRedKeepHall(scene, domains, domainFilter);
+    const hall = buildRedKeepHall(scene, domains, domainFilter, { outerRadius });
     const { braziers, chandeliers, banners, moteGeo, moteCount, starField, domainLabelAnchors, flameTex } = hall;
+    stateRef.current.sectorAnchors = domainLabelAnchors;
 
-    // ===== High-Performance GPU Instanced Nodes (scales to 1000s of sources!) =====
+    // ===== High-Performance GPU Instanced Nodes =====
     const graphGroup = new THREE.Group();
     scene.add(graphGroup);
 
@@ -246,14 +321,14 @@ export function ThroneHall3D({
       graphGroup.add(instancedNodes);
     }
 
-    // Soft additive star-glow halo for every source (1 single Points draw call!)
+    // Soft additive star-glow halo for every source (1 Points draw call)
     const glowPos = new Float32Array(Math.max(1, nodeCount) * 3);
     const glowCols = new Float32Array(Math.max(1, nodeCount) * 3);
     const glowGeo = new THREE.BufferGeometry();
     glowGeo.setAttribute('position', new THREE.BufferAttribute(glowPos, 3));
     glowGeo.setAttribute('color', new THREE.BufferAttribute(glowCols, 3));
     const glowMat = new THREE.PointsMaterial({
-      size: 2.35,
+      size: 2.5,
       map: flameTex,
       vertexColors: true,
       transparent: true,
@@ -268,7 +343,7 @@ export function ThroneHall3D({
       graphGroup.add(glowPoints);
     }
 
-    // ===== Resting Outer-Space Edges (single LineSegments draw call!) =====
+    // ===== Resting Outer-Space Edges =====
     const segPositions = [];
     const segColors = [];
     const restingPairs = [];
@@ -299,7 +374,7 @@ export function ThroneHall3D({
     const restEdgeMesh = segPositions.length > 0 ? new THREE.LineSegments(restEdgeGeo, restEdgeMat) : null;
     if (restEdgeMesh) graphGroup.add(restEdgeMesh);
 
-    // ===== Active Thread Swept Conduit Lines (updated dynamically through the Throne!) =====
+    // ===== Active Thread Conduit Lines (spread wide & readable across the Throne!) =====
     const threadGroup = new THREE.Group();
     graphGroup.add(threadGroup);
     let activeThreadKey = '';
@@ -336,43 +411,39 @@ export function ThroneHall3D({
       activeThreadSet = new Set();
       activeFocusId = focusId;
 
-      // Reset all targets back to their outer-space Sectoral resting positions
-      for (const n of layout3D.nodes) {
-        n.targetPos.copy(n.restPos);
-      }
+      for (const n of layout3D.nodes) n.targetPos.copy(n.restPos);
 
       if (hasBridge) {
         const ordered = st.bridgePath
           .map((id) => layout3D.nodeIndexMap.get(id))
           .filter((i) => i !== undefined);
 
+        const spanX = Math.min(18, Math.max(9.5, ordered.length * 4.4));
         ordered.forEach((ni, k) => {
           const nd = layout3D.nodes[ni];
           activeThreadSet.add(nd.id);
           const u = ordered.length <= 1 ? 0 : (k / (ordered.length - 1)) * 2 - 1;
-          // Sweep the Bridge path cleanly right across the Iron Throne crown!
           nd.targetPos.set(
-            u * Math.min(14.5, ordered.length * 3.1),
-            5.6 + (1 - Math.abs(u)) * 1.4,
-            -11.0 + Math.abs(u) * 3.6
+            u * spanX,
+            6.8 + (1 - Math.abs(u)) * 2.1 + (k % 2 === 0 ? 0.6 : -0.6),
+            -9.4 + Math.abs(u) * 4.2
           );
         });
 
         for (let k = 0; k < ordered.length - 1; k++) {
           const a = layout3D.nodes[ordered[k]];
           const b = layout3D.nodes[ordered[k + 1]];
-          const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 22 }, () => new THREE.Vector3()));
+          const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 24 }, () => new THREE.Vector3()));
           const mat = new THREE.LineBasicMaterial({ color: goldColor, transparent: true, opacity: 0.96, fog: false });
           const line = new THREE.Line(geo, mat);
           threadGroup.add(line);
-          activeThreadLines.push({ a, b, geo, mat, isBridge: true });
+          activeThreadLines.push({ a, b, geo, mat });
         }
         return;
       }
 
       if (!focusId || !layout3D.nodeIndexMap.has(focusId)) return;
 
-      // BFS up to threadDepth (1 or 2 hops) capped cleanly for huge vaults
       const focalNode = layout3D.nodes[layout3D.nodeIndexMap.get(focusId)];
       activeThreadSet.add(focusId);
       focalNode.targetPos.copy(THRONE_CROWN_POS);
@@ -398,51 +469,54 @@ export function ThroneHall3D({
         }
       }
 
-      // Arrange 1-hop neighbors in a luminous crescent framing the Iron Throne!
+      // Generous wide amphitheater spacing for 1-Hop neighbors (super easy to read & click!)
+      const h1rx = Math.min(24, Math.max(13, hop1.length * 2.5));
+      const h1rz = Math.min(14, Math.max(8, hop1.length * 1.4));
       hop1.forEach((id, k) => {
         const nd = layout3D.nodes[layout3D.nodeIndexMap.get(id)];
         const u = hop1.length === 1 ? 0 : (k / (hop1.length - 1)) * 2 - 1;
-        const angle = u * 1.18;
+        const angle = u * 1.24;
+        const rowOffset = k % 3 === 0 ? 0 : k % 3 === 1 ? 2.6 : -2.2;
         nd.targetPos.set(
-          Math.sin(angle) * 9.8,
-          4.2 + (1 - Math.abs(u)) * 1.8 + (k % 2) * 0.9,
-          -10.2 + Math.cos(angle) * 7.8
+          Math.sin(angle) * h1rx,
+          6.8 + rowOffset + (1 - Math.abs(u)) * 1.2,
+          -9.5 + Math.cos(angle) * h1rz
         );
       });
 
-      // Arrange 2-hop neighbors in a wider secondary halo framing the Sanctum steps!
+      // Wide outer halo for 2-Hop neighbors so nothing crowds the inner council arc!
+      const h2rx = Math.min(34, h1rx + 10);
       hop2.forEach((id, k) => {
         const nd = layout3D.nodes[layout3D.nodeIndexMap.get(id)];
         const u = hop2.length === 1 ? 0 : (k / (hop2.length - 1)) * 2 - 1;
         const angle = u * 1.38;
         nd.targetPos.set(
-          Math.sin(angle) * 16.5,
-          3.4 + (k % 3) * 1.4,
-          -8.4 + Math.cos(angle) * 13.8
+          Math.sin(angle) * h2rx,
+          8.4 + (k % 2 === 0 ? 3.2 : -3.0),
+          -8.2 + Math.cos(angle) * (h1rz + 7)
         );
       });
 
-      // Spawn bright dynamic arcs linking every pair inside the active thread
       for (const pair of restingPairs) {
         if (!activeThreadSet.has(pair.e.sourceId) || !activeThreadSet.has(pair.e.targetId)) continue;
         const a = layout3D.nodes[pair.si];
         const b = layout3D.nodes[pair.ti];
         const meta = EDGE_TYPE_MAP[pair.e.type] || EDGE_TYPE_MAP.links;
         const touchesFocal = pair.e.sourceId === focusId || pair.e.targetId === focusId;
-        const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 22 }, () => new THREE.Vector3()));
+        const geo = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 24 }, () => new THREE.Vector3()));
         const mat = new THREE.LineBasicMaterial({
           color: touchesFocal ? goldColor : new THREE.Color(meta.color),
           transparent: true,
-          opacity: touchesFocal ? 0.94 : 0.62,
+          opacity: touchesFocal ? 0.94 : 0.65,
           fog: false,
         });
         const line = new THREE.Line(geo, mat);
         threadGroup.add(line);
-        activeThreadLines.push({ a, b, geo, mat, isBridge: false, touchesFocal });
+        activeThreadLines.push({ a, b, geo, mat });
       }
     };
 
-    // ===== Pointer Raycasting over GPU InstancedMesh =====
+    // ===== Raycasting over GPU InstancedMesh =====
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downPos = { x: 0, y: 0 };
@@ -462,10 +536,7 @@ export function ThroneHall3D({
       return layout3D.nodes[hits[0].instanceId] || null;
     };
 
-    const onPointerDown = (ev) => {
-      downPos = { x: ev.clientX, y: ev.clientY };
-    };
-
+    const onPointerDown = (ev) => { downPos = { x: ev.clientX, y: ev.clientY }; };
     const onPointerMove = (ev) => {
       const hit = pickNodeAt(ev);
       if (hit) {
@@ -487,14 +558,12 @@ export function ThroneHall3D({
         setHoveredLabel(null);
       }
     };
-
     const onPointerUp = (ev) => {
       if (!stateRef.current.showNodes) return;
       if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) return;
       const hit = pickNodeAt(ev);
       onSelectId?.(hit ? hit.id : null);
     };
-
     const onDoubleClick = (ev) => {
       const hit = pickNodeAt(ev);
       if (hit) onOpenNote?.(hit.id);
@@ -520,12 +589,32 @@ export function ThroneHall3D({
     const clock = new THREE.Clock();
     const curveMid = new THREE.Vector3();
     const curvePt = new THREE.Vector3();
+    const fwdVec = new THREE.Vector3();
+    const rightVec = new THREE.Vector3();
+    const moveVec = new THREE.Vector3();
     let frameCount = 0;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
       const t = clock.getElapsedTime();
       const st = stateRef.current;
+
+      // Apply smooth WASD / Arrows / Q & E 3D lateral + vertical free-flight
+      if (keysDown.size > 0) {
+        const speed = (keysDown.has('shift') ? 48 : 26) * dt * Math.max(1, camera.position.length() / 42);
+        camera.getWorldDirection(fwdVec);
+        rightVec.crossVectors(fwdVec, camera.up).normalize();
+        moveVec.set(0, 0, 0);
+        if (keysDown.has('w') || keysDown.has('arrowup')) moveVec.addScaledVector(fwdVec, speed);
+        if (keysDown.has('s') || keysDown.has('arrowdown')) moveVec.addScaledVector(fwdVec, -speed);
+        if (keysDown.has('d') || keysDown.has('arrowright')) moveVec.addScaledVector(rightVec, speed);
+        if (keysDown.has('a') || keysDown.has('arrowleft')) moveVec.addScaledVector(rightVec, -speed);
+        if (keysDown.has('e')) moveVec.y += speed;
+        if (keysDown.has('q')) moveVec.y -= speed;
+        camera.position.add(moveVec);
+        controls.target.add(moveVec);
+      }
 
       graphGroup.visible = Boolean(st.showNodes);
       rebuildActiveThread(st);
@@ -533,33 +622,28 @@ export function ThroneHall3D({
       const hasThread = activeThreadSet.size > 0;
       const hasBridge = Boolean(st.bridgePath && st.bridgePath.length > 1);
 
-      controls.autoRotate = Boolean(st.autoDrift && !st.selectedId && !hasBridge);
-      controls.autoRotateSpeed = 0.22;
+      controls.autoRotate = Boolean(st.autoDrift && !st.selectedId && !hasBridge && keysDown.size === 0);
+      controls.autoRotateSpeed = 0.2;
 
       if (st.camTargetPos && st.camTargetLook) {
         camera.position.lerp(st.camTargetPos, 0.08);
         controls.target.lerp(st.camTargetLook, 0.08);
-        if (camera.position.distanceTo(st.camTargetPos) < 0.14) {
+        if (camera.position.distanceTo(st.camTargetPos) < 0.16) {
           st.camTargetPos = null;
           st.camTargetLook = null;
         }
       }
       controls.update();
 
-      // Grand spherical safety clamp inside the colossal r=210 cosmic dome!
-      const cLen = Math.hypot(camera.position.x, camera.position.z - COSMIC_CENTER_Z);
-      if (cLen > 108) {
-        const s = 108 / cLen;
-        camera.position.x *= s;
-        camera.position.z = COSMIC_CENTER_Z + (camera.position.z - COSMIC_CENTER_Z) * s;
+      // Generous spherical containment inside the massive cosmic dome (above AND below!)
+      const maxOrbitR = outerRadius * 1.48;
+      const camLen = camera.position.length();
+      if (camLen > maxOrbitR) {
+        camera.position.multiplyScalar(maxOrbitR / camLen);
       }
-      camera.position.y = Math.max(2.0, Math.min(88.0, camera.position.y));
-      controls.target.x = Math.max(-48, Math.min(48, controls.target.x));
-      controls.target.y = Math.max(0.5, Math.min(28, controls.target.y));
-      controls.target.z = Math.max(-52, Math.min(42, controls.target.z));
+      camera.position.y = Math.max(-outerRadius * 0.72, Math.min(outerRadius * 0.96, camera.position.y));
 
-      // Gentle ambient motion across the Celestial Red Keep
-      if (starField) starField.rotation.y = t * 0.004;
+      if (starField) starField.rotation.y = t * 0.003;
       for (const b of braziers) {
         const flick = Math.sin(t * 6.4 + b.phase) * 0.14 + Math.cos(t * 13.7 + b.phase) * 0.07;
         if (b.light) b.light.intensity = 3.6 + flick * 2.6;
@@ -586,7 +670,7 @@ export function ThroneHall3D({
       }
       posAttr.needsUpdate = true;
 
-      // Update every GPU instanced node + glow halo smoothly
+      // Update instanced nodes & glow sprites
       if (instancedNodes && glowPoints) {
         const gp = glowGeo.getAttribute('position');
         const gc = glowGeo.getAttribute('color');
@@ -597,17 +681,16 @@ export function ThroneHall3D({
           const isFocal = nd.id === activeFocusId;
           const isHov = nd.id === st.hoveredId;
 
-          // Smooth glide between Outer-Space Sector ring <-> Throne Crown Nexus!
           nd.currPos.lerp(nd.targetPos, 0.085);
-          const bob = Math.sin(t * (inThread ? 1.5 : 0.9) + nd.phase) * (inThread ? 0.14 : 0.22);
+          const bob = Math.sin(t * (inThread ? 1.4 : 0.9) + nd.phase) * (inThread ? 0.12 : 0.22);
 
           let targetScale = nd.baseSize;
           if (hasThread) {
-            if (isFocal) targetScale = 0.92;
-            else if (inThread) targetScale = hasBridge ? 0.72 : 0.56;
-            else targetScale = nd.baseSize * 0.58;
+            if (isFocal) targetScale = 1.05;
+            else if (inThread) targetScale = hasBridge ? 0.78 : 0.68;
+            else targetScale = nd.baseSize * 0.56;
           } else if (isHov) {
-            targetScale = nd.baseSize * 1.48;
+            targetScale = nd.baseSize * 1.5;
           }
           nd.currSize += (targetScale - nd.currSize) * 0.14;
 
@@ -629,7 +712,7 @@ export function ThroneHall3D({
           instancedNodes.setColorAt(i, tmpColor);
 
           gp.setXYZ(i, nd.currPos.x, nd.currPos.y + bob, nd.currPos.z);
-          const gBoost = isFocal ? 1.35 : inThread ? 1.05 : hasThread ? 0.16 : 0.72;
+          const gBoost = isFocal ? 1.45 : inThread ? 1.08 : hasThread ? 0.14 : 0.74;
           gc.setXYZ(i, tmpColor.r * gBoost, tmpColor.g * gBoost, tmpColor.b * gBoost);
         }
 
@@ -639,21 +722,19 @@ export function ThroneHall3D({
         gc.needsUpdate = true;
       }
 
-      // Dim resting cosmic web softly when an active thread is brought through the Throne!
       if (restEdgeMesh) {
-        const targetEdgeOp = hasThread ? 0.035 : 0.22;
+        const targetEdgeOp = hasThread ? 0.03 : 0.22;
         restEdgeMat.opacity += (targetEdgeOp - restEdgeMat.opacity) * 0.1;
       }
 
-      // Update live Bezier conduit curves flowing THROUGH the Throne crown!
       for (const tl of activeThreadLines) {
         const pAttr = tl.geo.getAttribute('position');
         const a = tl.a.currPos;
         const b = tl.b.currPos;
         curveMid.addVectors(a, b).multiplyScalar(0.5);
-        curveMid.y += Math.max(1.4, a.distanceTo(b) * 0.16);
-        for (let k = 0; k < 22; k++) {
-          const s = k / 21;
+        curveMid.y += Math.max(1.8, a.distanceTo(b) * 0.16);
+        for (let k = 0; k < 24; k++) {
+          const s = k / 23;
           const inv = 1 - s;
           curvePt.set(
             inv * inv * a.x + 2 * inv * s * curveMid.x + s * s * b.x,
@@ -667,19 +748,21 @@ export function ThroneHall3D({
 
       renderer.render(scene, camera);
 
-      // Project crisp screen labels for Sector Beacons + Active Thread (capped for 1000s of sources!)
       if (frameCount++ % 3 === 0) {
         const cw = container.clientWidth;
         const ch = container.clientHeight;
-        const nextLabels = [];
+        const rawLabels = [];
 
         if (st.showNodes) {
           for (const da of domainLabelAnchors) {
             const p = da.pos.clone().project(camera);
             if (p.z < -1 || p.z > 1) continue;
-            nextLabels.push({
+            const domId = da.id.replace(/^dom_/, '');
+            rawLabels.push({
               id: da.id,
+              domainId: domId,
               text: da.text,
+              count: layout3D.sectorCounts.get(domId) || 0,
               color: da.color,
               isDomain: true,
               dimmed: da.dimmed,
@@ -695,16 +778,16 @@ export function ThroneHall3D({
             const show = isFocal || inThread || (!hasThread && st.showLabels && shownCount < MAX_REST_LABELS);
             if (!show) continue;
             const p = nd.currPos.clone();
-            p.y += nd.currSize + 0.55;
+            p.y += nd.currSize + 0.65;
             p.project(camera);
             if (p.z < -1 || p.z > 1) continue;
             const sx = (p.x * 0.5 + 0.5) * cw;
             const sy = (-p.y * 0.5 + 0.5) * ch;
-            if (sx < 14 || sx > cw - 14 || sy < 58 || sy > ch - 28) continue;
+            if (sx < 30 || sx > cw - 30 || sy < 62 || sy > ch - 46) continue;
             shownCount += 1;
-            nextLabels.push({
+            rawLabels.push({
               id: nd.id,
-              text: nd.note.title.length > 26 ? `${nd.note.title.slice(0, 25)}…` : nd.note.title,
+              text: nd.note.title.length > 28 ? `${nd.note.title.slice(0, 27)}…` : nd.note.title,
               color: isFocal ? '#ffe2a0' : hasBridge && inThread ? '#f6d892' : '#ece0ce',
               active: isFocal || (hasBridge && inThread),
               x: sx,
@@ -712,7 +795,7 @@ export function ThroneHall3D({
             });
           }
         }
-        setProjectedLabels(nextLabels);
+        setProjectedLabels(resolveLabelCollisions(rawLabels));
       }
     };
 
@@ -722,6 +805,8 @@ export function ThroneHall3D({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.removeEventListener('start', cancelGlide);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -738,18 +823,24 @@ export function ThroneHall3D({
       envRT.dispose();
       renderer.dispose();
     };
-  }, [layout3D, visibleEdges, domains, domainFilter, onSelectId, onOpenNote, onWebGLFallback]);
+  }, [layout3D, visibleEdges, domains, domainFilter, outerRadius, onSelectId, onOpenNote, onWebGLFallback]);
 
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
       <div ref={mountRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
 
+      {/* Interactive floating 3D labels (clickable sectors + clickable thread notes!) */}
       <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden' }}>
         {projectedLabels.map((lbl) =>
           lbl.isDomain ? (
-            <div
+            <button
               key={lbl.id}
+              type="button"
+              title={`Fly into ${lbl.text} (${lbl.count} notes)`}
+              onClick={() => onFocusSector?.(lbl.domainId)}
               style={{
+                pointerEvents: 'auto',
+                cursor: 'pointer',
                 position: 'absolute',
                 left: lbl.x,
                 top: lbl.y,
@@ -757,36 +848,46 @@ export function ThroneHall3D({
                 fontFamily: 'var(--font-sans)',
                 fontSize: 10,
                 fontWeight: 600,
-                letterSpacing: '0.16em',
+                letterSpacing: '0.14em',
                 color: lbl.color,
-                opacity: lbl.dimmed ? 0.16 : 0.85,
-                textShadow: '0 2px 10px rgba(0,0,0,0.95)',
+                background: 'rgba(8, 10, 18, 0.56)',
+                border: `1px solid ${lbl.color}44`,
+                borderRadius: 999,
+                padding: '2px 9px',
+                opacity: lbl.dimmed ? 0.2 : 0.9,
+                textShadow: '0 1px 6px rgba(0,0,0,0.95)',
                 whiteSpace: 'nowrap',
               }}
             >
-              {lbl.text}
-            </div>
+              {lbl.text} · {lbl.count}
+            </button>
           ) : (
-            <div
+            <button
               key={lbl.id}
+              type="button"
+              onClick={() => onSelectId?.(lbl.id)}
+              onDoubleClick={() => onOpenNote?.(lbl.id)}
+              title="Click to focus thread · Double-click to edit"
               style={{
+                pointerEvents: 'auto',
+                cursor: 'pointer',
                 position: 'absolute',
                 left: lbl.x,
                 top: lbl.y,
                 transform: 'translate(-50%, -100%)',
-                fontSize: lbl.active ? 11.5 : 10,
-                fontWeight: lbl.active ? 600 : 400,
+                fontSize: lbl.active ? 11.5 : 10.5,
+                fontWeight: lbl.active ? 600 : 500,
                 color: lbl.color,
-                background: lbl.active ? 'rgba(18,14,12,0.92)' : 'rgba(8,10,18,0.68)',
-                border: lbl.active ? '1px solid rgba(200,155,90,0.55)' : '1px solid rgba(255,255,255,0.08)',
-                padding: '2px 7px',
-                borderRadius: 4,
-                textShadow: '0 1px 4px rgba(0,0,0,0.95)',
+                background: lbl.active ? 'rgba(22,16,12,0.94)' : 'rgba(8,10,18,0.82)',
+                border: lbl.active ? '1px solid rgba(200,155,90,0.72)' : '1px solid rgba(255,255,255,0.16)',
+                padding: '3px 9px',
+                borderRadius: 5,
+                boxShadow: '0 4px 14px rgba(0,0,0,0.55)',
                 whiteSpace: 'nowrap',
               }}
             >
               {lbl.text}
-            </div>
+            </button>
           )
         )}
 
@@ -807,7 +908,7 @@ export function ThroneHall3D({
             <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>{hoveredLabel.title}</div>
             <div style={{ fontSize: 10, color: hoveredLabel.color, display: 'flex', gap: 6 }}>
               <span>{hoveredLabel.chamber}</span>
-              <span style={{ color: 'var(--text-faint)' }}>· {hoveredLabel.deg} links · click to bring to Throne</span>
+              <span style={{ color: 'var(--text-faint)' }}>· {hoveredLabel.deg} links · click for thread</span>
             </div>
           </div>
         )}

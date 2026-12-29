@@ -1,32 +1,31 @@
 import React from 'react';
 import { PanelLeft, Plus, Search, Settings } from 'lucide-react';
 import { useVault } from '../state/VaultContext';
-import { WaxSealIcon } from './Icons';
 
 const VIEW_META = {
   throne: {
-    title: 'The Throne Hall',
-    subtitle: '3D spatial constellation, auto-woven graph & conceptual bridges',
+    title: 'Throne Room',
+    subtitle: '360° cosmic observatory, sectoral rings & active thread focus',
   },
   oracle: {
-    title: 'The Oracle',
-    subtitle: 'Converse directly with your collective repository, PDFs & graph',
+    title: 'Ask Library',
+    subtitle: 'Offline hybrid search & Q&A grounded in your notes and PDFs',
   },
   codex: {
-    title: 'The Codex',
-    subtitle: 'Bidirectional [[wikilinks]], typed relationships & local semantic discovery',
+    title: 'Notes',
+    subtitle: 'Write, link, cite, attach files, and organize into sectors',
   },
   council: {
-    title: 'The Small Council',
-    subtitle: 'Six-seat dialectical brainstorming & synthesis chamber',
+    title: 'Debate Lab',
+    subtitle: 'Debate (BP/AP), Moot Court timer, brief audit & 6-angle analysis',
   },
   wartable: {
-    title: 'The War Table',
-    subtitle: 'Infinite spatial map for arguments, clusters & outlines',
+    title: 'Case Map',
+    subtitle: 'Visual canvas for claims, authorities, rebuttals & outlines',
   },
   archive: {
-    title: 'Archive & Forge',
-    subtitle: 'Maturity pipeline, vault diagnostics, orphans & spaced synthesis',
+    title: 'Archive',
+    subtitle: 'Table of authorities, bulk ledger, flashcards & vault health',
   },
 };
 
@@ -41,7 +40,6 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
     tagFilter,
     setTagFilter,
     setPaletteOpen,
-    setCaptureOpen,
     setSettingsOpen,
     createNote,
   } = useVault();
@@ -69,7 +67,7 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
               <button
                 type="button"
                 className="rk-chip"
-                title="Clear Room filter"
+                title="Clear sector filter"
                 style={{ borderColor: `${activeDomain.color}55`, color: activeDomain.color }}
                 onClick={() => setDomainFilter(null)}
               >
@@ -82,7 +80,7 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
               <button
                 type="button"
                 className="rk-chip"
-                title="Clear Area filter"
+                title="Clear area filter"
                 style={{ color: 'var(--text-primary)', borderColor: 'var(--border-strong)' }}
                 onClick={() => setAreaFilter(null)}
               >
@@ -113,39 +111,28 @@ export function TopBar({ sidebarCollapsed, onToggleSidebar }) {
           id="btn-command-palette"
           className="rk-cmd-trigger"
           onClick={() => setPaletteOpen(true)}
-          title="Search & jump anywhere (Cmd/Ctrl+K)"
+          title="Search notes, actions, daily note & quick capture (Cmd/Ctrl+K)"
         >
           <Search size={13.5} />
-          <span className="rk-cmd-label">Search the Keep…</span>
+          <span className="rk-cmd-label">Search notes &amp; actions…</span>
           <span className="rk-kbd">⌘K</span>
-        </button>
-
-        <button
-          type="button"
-          id="btn-quick-capture"
-          className="rk-btn rk-btn-bronze"
-          onClick={() => setCaptureOpen(true)}
-          title="Quick Capture Whisper (Cmd/Ctrl+Shift+N)"
-        >
-          <WaxSealIcon size={15} />
-          <span className="rk-cmd-label">Whisper</span>
         </button>
 
         <button
           type="button"
           id="btn-new-scroll"
           className="rk-btn rk-btn-primary"
-          onClick={() => createNote({ title: 'Untitled Scroll', maturity: 'scroll' })}
+          onClick={() => createNote({ title: 'Untitled Note', maturity: 'scroll' })}
         >
           <Plus size={14} />
-          <span className="rk-cmd-label">New Scroll</span>
+          <span className="rk-cmd-label">New Note</span>
         </button>
 
         <button
           type="button"
           id="btn-settings"
           className="rk-btn-icon"
-          title="Vault settings, export & import"
+          title="Settings, uploads, trash & backups"
           onClick={() => setSettingsOpen(true)}
         >
           <Settings size={15.5} />

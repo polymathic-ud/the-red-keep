@@ -706,7 +706,7 @@ export function SmallCouncil() {
                       className={mode === 'council' ? 'active' : ''}
                       onClick={() => updateSession({ mode: 'council' })}
                     >
-                      6-Lens Council
+                      6 Angles
                     </button>
                     <button
                       type="button"
@@ -986,12 +986,12 @@ export function SmallCouncil() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontFamily: 'var(--font-display)', fontSize: 15, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--bronze-light)' }}>
-                    {mode === 'moot' ? 'Final Verdict & Speech Summary' : 'Sovereign Synthesis'}
+                    {mode === 'moot' ? 'Final Verdict & Speech Summary' : 'Final Summary'}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     {mode === 'moot'
-                      ? 'Seal your finished brief as a linked Decree in your archive.'
-                      : 'Distill the clash of six seats into a single enduring Decree linked directly to your archive.'}
+                      ? 'Save your finished brief as a linked Final note in your archive.'
+                      : 'Distill all six perspectives into a single linked Final note.'}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -999,7 +999,7 @@ export function SmallCouncil() {
                     <Wand2 size={13.5} /> Compile Draft
                   </button>
                   <button type="button" id="btn-seal-decree" className="rk-btn rk-btn-primary" onClick={handleSealAsDecree}>
-                    <WaxSealIcon size={15} /> Seal as Decree
+                    <WaxSealIcon size={15} /> Save as Final
                   </button>
                 </div>
               </div>

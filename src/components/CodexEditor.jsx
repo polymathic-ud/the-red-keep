@@ -453,7 +453,7 @@ export function CodexEditor() {
             <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--text-faint)' }} />
             <input
               type="text"
-              placeholder="Filter scrolls…"
+              placeholder="Filter notes…"
               value={listQuery}
               onChange={(e) => setListQuery(e.target.value)}
               style={{ width: '100%', paddingLeft: 28, fontSize: 12.5 }}
@@ -529,7 +529,7 @@ export function CodexEditor() {
         <div className="rk-note-list">
           {filteredNotes.length === 0 ? (
             <div className="rk-empty" style={{ padding: 20 }}>
-              <div style={{ fontSize: 12 }}>No matching scrolls.</div>
+              <div style={{ fontSize: 12 }}>No matching notes.</div>
             </div>
           ) : (() => {
             const renderRow = (n) => {
@@ -537,17 +537,53 @@ export function CodexEditor() {
               const mat = MATURITY_MAP[n.maturity];
               const deg = vaultIndex.undirMap.get(n.id)?.size || 0;
               return (
-                <button
+                <div
                   key={n.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   className={`rk-note-row ${activeNote?.id === n.id ? 'active' : ''}`}
                   onClick={() => setActiveNoteId(n.id)}
+                  onKeyDown={(ev) => {
+                    if (ev.key === 'Enter' || ev.key === ' ') {
+                      ev.preventDefault();
+                      setActiveNoteId(n.id);
+                    }
+                  }}
+                  style={{ position: 'relative' }}
                 >
-                  <div className="rk-note-row-title">
+                  <div className="rk-note-row-title" style={{ paddingRight: 22 }}>
                     <span className="rk-domain-dot" style={{ background: dom?.color || 'var(--bronze)', width: 6, height: 6 }} />
                     {n.pinned && <Pin size={10} style={{ color: 'var(--bronze)', flexShrink: 0 }} />}
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{n.title}</span>
                   </div>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${n.title}`}
+                    title="Move note to Trash"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      deleteNote(n.id);
+                      showToast(`Moved «${n.title}» to Trash`);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: 8,
+                      right: 8,
+                      width: 20,
+                      height: 20,
+                      borderRadius: 4,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-faint)',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = '#df8078'; e.currentTarget.style.background = 'rgba(223,128,120,0.12)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-faint)'; e.currentTarget.style.background = 'transparent'; }}
+                  >
+                    <Trash2 size={11.5} />
+                  </button>
                   <div className="rk-note-row-excerpt">
                     {stripMarkdownExcerpt(n.content, 105)}
                   </div>
@@ -565,7 +601,7 @@ export function CodexEditor() {
                     <span>{deg} links</span>
                     <span style={{ marginLeft: 'auto' }}>{formatRelativeTime(n.updatedAt)}</span>
                   </div>
-                </button>
+                </div>
               );
             };
 
@@ -601,9 +637,9 @@ export function CodexEditor() {
       <main className="rk-editor-column">
         {!activeNote ? (
           <div className="rk-empty" style={{ flex: 1 }}>
-            <div style={{ fontFamily: 'var(--font-display)', fontSize: 18 }}>No Scroll Selected</div>
-            <button type="button" className="rk-btn rk-btn-primary" onClick={() => createNote({ title: 'First Scroll' })}>
-              <Plus size={14} /> Forge a New Scroll
+            <div style={{ fontSize: 18, fontWeight: 600 }}>No Note Selected</div>
+            <button type="button" className="rk-btn rk-btn-primary" onClick={() => createNote({ title: 'Untitled Note' })}>
+              <Plus size={14} /> Create New Note
             </button>
           </div>
         ) : (
@@ -1101,7 +1137,7 @@ export function CodexEditor() {
                     style={{ fontSize: 11.5, padding: '5px 7px' }}
                   />
                   <button type="submit" disabled={!edgeTarget} className="rk-btn rk-btn-bronze" style={{ padding: '5px 8px', fontSize: 11.5 }}>
-                    <Link2 size={12} /> Bind Relation
+                    <Link2 size={12} /> Add Link
                   </button>
                 </form>
 
@@ -1110,10 +1146,10 @@ export function CodexEditor() {
                   id="btn-codex-autoweave"
                   className="rk-btn"
                   style={{ width: '100%', padding: '6px 9px', fontSize: 11.5, borderColor: 'var(--border-strong)', color: 'var(--bronze-light)' }}
-                  title="Automatically analyze and link this Scroll to related Scrolls in your vault"
+                  title="Automatically analyze and link this note to related notes"
                   onClick={() => autoWeaveNote(activeNote.id)}
                 >
-                  <Wand2 size={12} /> Auto-Weave This Scroll
+                  <Wand2 size={12} /> Auto-Link This Note
                 </button>
 
                 {/* Outgoing links */}

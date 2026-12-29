@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -12,9 +11,7 @@ import {
   MessageSquareText,
   Pencil,
   Plus,
-  Shuffle,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import { useVault } from '../state/VaultContext';
 import { ThroneCrest } from './Icons';
@@ -37,9 +34,6 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
     tagFilter,
     setTagFilter,
     addAreaToDomain,
-    openDailyChronicle,
-    summonRandomNote,
-    autoWeaveVault,
     openSettings,
   } = useVault();
 
@@ -97,11 +91,11 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
   };
 
   const navItems = [
-    { id: 'throne', label: 'Throne Hall', icon: Compass, count: notes.length },
-    { id: 'oracle', label: 'The Oracle', icon: MessageCircle, count: oracleThreads.length || null },
-    { id: 'codex', label: 'The Codex', icon: BookOpen, count: notes.length },
-    { id: 'council', label: 'Small Council', icon: MessageSquareText, count: council.length },
-    { id: 'wartable', label: 'War Table', icon: MapIcon, count: maps.length },
+    { id: 'throne', label: 'Throne Room', icon: Compass, count: notes.length },
+    { id: 'codex', label: 'Notes', icon: BookOpen, count: notes.length },
+    { id: 'wartable', label: 'Case Map', icon: MapIcon, count: maps.length },
+    { id: 'council', label: 'Debate Lab', icon: MessageSquareText, count: council.length },
+    { id: 'oracle', label: 'Ask Library', icon: MessageCircle, count: oracleThreads.length || null },
     { id: 'archive', label: 'Archive', icon: Layers, count: vaultIndex.orphans.length + vaultIndex.brokenLinks.length || null },
   ];
 
@@ -148,9 +142,9 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
           })}
         </div>
 
-        {/* 2. Rooms & Sub-Areas */}
+        {/* 2. Sectors & Sub-Areas */}
         <div className="rk-nav-section-label" style={{ marginTop: 14 }}>
-          <span>Rooms</span>
+          <span>Sectors</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {(domainFilter || areaFilter) && (
               <button
@@ -166,7 +160,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
             )}
             <button
               type="button"
-              title="Manage Rooms & Areas"
+              title="Manage Sectors & Areas"
               className="rk-nav-icon-action"
               onClick={() => openSettings('domains')}
             >
@@ -186,7 +180,7 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
             }}
           >
             <FolderOpen size={13} strokeWidth={1.7} style={{ color: 'var(--bronze)' }} />
-            <span>All Rooms</span>
+            <span>All Sectors</span>
             <span className="rk-nav-count">{notes.length}</span>
           </button>
 
@@ -361,63 +355,22 @@ export function Sidebar({ mobileOpen, onCloseMobile }) {
         )}
       </div>
 
-      {/* Compact Quick Actions + Telemetry Footer */}
+      {/* Clean Minimal Footer */}
       <div className="rk-sidebar-footer">
-        <div className="rk-quick-actions" role="group" aria-label="Quick actions">
-          <button
-            type="button"
-            className="rk-quick-btn"
-            title="Auto-Weave links across all Scrolls"
-            onClick={() => {
-              autoWeaveVault();
-              onCloseMobile?.();
-            }}
-          >
-            <Sparkles size={13} style={{ color: 'var(--bronze-light)' }} />
-            <span>Weave</span>
-          </button>
-          <button
-            type="button"
-            className="rk-quick-btn"
-            title="Open today's Daily Chronicle"
-            onClick={() => {
-              openDailyChronicle();
-              onCloseMobile?.();
-            }}
-          >
-            <CalendarDays size={13} />
-            <span>Today</span>
-          </button>
-          <button
-            type="button"
-            className="rk-quick-btn"
-            title="Jump to a random Scroll"
-            onClick={() => {
-              summonRandomNote();
-              onCloseMobile?.();
-            }}
-          >
-            <Shuffle size={13} />
-            <span>Random</span>
-          </button>
-        </div>
-
-        <div className="rk-divider" style={{ margin: '2px 0' }} />
-
         <div className="rk-pulse-row">
-          <span>Graph Coherence</span>
+          <span>Link Coverage</span>
           <strong>{linkedRatio}%</strong>
         </div>
         <div className="rk-pulse-bar">
           <div className="rk-pulse-fill" style={{ width: `${linkedRatio}%` }} />
         </div>
         <div className="rk-pulse-row" style={{ fontSize: 10.5 }}>
-          <span>{vaultIndex.edges.length} links · {vaultIndex.contradictions.length} tensions</span>
+          <span>{vaultIndex.edges.length} links · {vaultIndex.contradictions.length} conflicts</span>
           <button
             type="button"
             className="rk-btn-icon"
             style={{ width: 24, height: 24 }}
-            title="Settings, Uploads, Auto-Tag & Backups"
+            title="Settings, Uploads, Trash & Backups"
             onClick={() => openSettings('vault')}
           >
             <SlidersHorizontal size={13} />

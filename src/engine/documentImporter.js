@@ -42,12 +42,93 @@ export function classifyFile(file) {
   return 'other';
 }
 
+const ACRONYMS = new Set([
+  'UN', 'ICJ', 'ICC', 'ICCPR', 'ICESCR', 'UNCLOS', 'ECHR', 'ECTHR', 'EU', 'US', 'USA',
+  'UK', 'WTO', 'WHO', 'IMF', 'NATO', 'NGO', 'GDP', 'AI', 'IP', 'HR', 'IT', 'PDF',
+  'IRAC', 'BP', 'AP', 'WSDC', 'SCC', 'AIR', 'SCOTUS', 'USC', 'CFR', 'LLC', 'INC',
+]);
+
+const JUNK_TITLE_RE = /^(untitled|document\s*\d*|microsoft\s*word|powerpoint|google\s*docs?|scan(ned)?(\s*\d*)?|img[_\s-]?\d+|dsc[_\s-]?\d+|whatsapp|screenshot|print|draft|final|copy\s+of|[0-9a-f]{8}-[0-9a-f-]{12,}|[0-9\s._-]+)$/i;
+const SKIP_LINE_RE = /^(table\s+of\s+contents|contents|index|abstract|confidential|privileged|page\s+\d+|www\.|https?:\/\/|doi:|isbn:|issn:|copyright|©|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d+)$/i;
+
+function smartTitleCase(str) {
+  const minor = new Set(['a', 'an', 'the', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'by', 'of', 'in', 'with', 'vs', 'v']);
+  return str
+    .split(/\s+/)
+    .map((word, idx) => {
+      const bare = word.replace(/[^a-zA-Z0-9]/g, '');
+      const upper = bare.toUpperCase();
+      if (ACRONYMS.has(upper)) return word.toUpperCase();
+      if (bare === 'v' || bare === 'vs' || word.toLowerCase() === 'v.' || word.toLowerCase() === 'vs.') {
+        return word.toLowerCase();
+      }
+      if (idx > 0 && minor.has(word.toLowerCase())) return word.toLowerCase();
+      if (/^[A-Z]{2,5}$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
 function cleanTitleFromFilename(filename) {
-  return String(filename || 'Imported Document')
+  let base = String(filename || 'Imported Document')
     .replace(/\.[^.]+$/, '')
+    // Strip common duplicate / export / version suffixes
+    .replace(/\s*\(\d+\)\s*$/g, '')
+    .replace(/([_\-\s]+(v\d+(\.\d+)?|final|draft|copy|edited|updated|signed|compressed|merged|ocr))+$/gi, '')
+    .replace(/([_\-\s]+20\d{2}[01]\d[0-3]\d)+$/g, '')
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim() || 'Imported Document';
+    .trim();
+  if (!base || base.length < 2) return 'Imported Document';
+  // If mostly lowercase or ALLCAPS, apply readable title casing
+  if (base === base.toLowerCase() || (base === base.toUpperCase() && base.length > 6)) {
+    base = smartTitleCase(base);
+  }
+  return base.slice(0, 96);
+}
+
+function isUsableTitleCandidate(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length < 4 || s.length > 98) return false;
+  if (JUNK_TITLE_RE.test(s) || SKIP_LINE_RE.test(s)) return false;
+  // Exclude lines with lots of punctuation / sentences ending in periods that look like prose
+  if (/[.!?;]\s+[A-Z]/.test(s)) return false;
+  const letterCount = (s.match(/[a-zA-Z]/g) || []).length;
+  if (letterCount < 3 || letterCount / s.length < 0.42) return false;
+  return true;
+}
+
+function extractSmartTitle({ metaTitle = '', textSample = '', filename = '' }) {
+  // 1. Clean PDF / HTML metadata title
+  const cleanedMeta = String(metaTitle || '')
+    .replace(/^microsoft\s+word\s*[-–:]\s*/i, '')
+    .replace(/\.docx?$/i, '')
+    .replace(/\.pdf$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (isUsableTitleCandidate(cleanedMeta)) {
+    return cleanedMeta === cleanedMeta.toUpperCase() && cleanedMeta.length > 10
+      ? smartTitleCase(cleanedMeta)
+      : cleanedMeta;
+  }
+
+  // 2. Scan first 16 lines of extracted content for a crisp title / heading
+  const lines = String(textSample || '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*/, '').replace(/^[*_]+|[*_]+$/g, '').trim())
+    .filter(Boolean)
+    .slice(0, 16);
+
+  for (const line of lines) {
+    if (/^page\s+\d+$/i.test(line)) continue;
+    if (isUsableTitleCandidate(line)) {
+      const normalized = line === line.toUpperCase() && line.length > 8 ? smartTitleCase(line) : line;
+      return normalized.slice(0, 96);
+    }
+  }
+
+  // 3. Cleaned filename fallback
+  return cleanTitleFromFilename(filename);
 }
 
 /**
@@ -69,6 +150,7 @@ async function extractPdf(file, onProgress) {
   }
 
   const pageSections = [];
+  let firstPageText = '';
   const totalPages = pdf.numPages;
   let totalChars = 0;
 
@@ -94,13 +176,14 @@ async function extractPdf(file, onProgress) {
 
     const pageText = lines.join('\n').trim();
     if (pageText) {
+      if (!firstPageText) firstPageText = pageText;
       totalChars += pageText.length;
       pageSections.push(`## Page ${p}\n\n${pageText}`);
     }
   }
 
-  const title = metaTitle || cleanTitleFromFilename(file.name);
-  const header = `# ${title}\n\n> **PDF Archive:** ${file.name} · ${totalPages} page${totalPages === 1 ? '' : 's'} · ${formatFileSize(file.size)}\n\n`;
+  const title = extractSmartTitle({ metaTitle, textSample: firstPageText, filename: file.name });
+  const header = `# ${title}\n\n> **Source File:** ${file.name} · ${totalPages} page${totalPages === 1 ? '' : 's'} · ${formatFileSize(file.size)}\n\n`;
   if (totalChars === 0) {
     return {
       title,
@@ -131,8 +214,8 @@ async function extractPdf(file, onProgress) {
 async function extractDocx(file) {
   const buffer = await file.arrayBuffer();
   const result = await mammoth.extractRawText({ arrayBuffer: buffer });
-  const title = cleanTitleFromFilename(file.name);
   const text = (result.value || '').replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const title = extractSmartTitle({ textSample: text, filename: file.name });
   return {
     title,
     content: `# ${title}\n\n> **Word Document:** ${file.name} · ${formatFileSize(file.size)}\n\n${text || '*Document contained no readable text. Original file is attached in the Files tab.*'}\n`,
@@ -210,7 +293,8 @@ async function extractHtml(file) {
   const raw = await file.text();
   const doc = new DOMParser().parseFromString(raw, 'text/html');
   doc.querySelectorAll('script, style, nav, footer, noscript, iframe').forEach((el) => el.remove());
-  const title = doc.title?.trim() || cleanTitleFromFilename(file.name);
+  const firstHeading = doc.body?.querySelector('h1, h2')?.textContent || '';
+  const title = extractSmartTitle({ metaTitle: doc.title || '', textSample: firstHeading, filename: file.name });
   const lines = [];
   const blocks = doc.body?.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, pre') || [];
   for (const el of blocks) {
