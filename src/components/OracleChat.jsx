@@ -10,23 +10,24 @@ import {
 } from 'lucide-react';
 import { formatRelativeTime } from '../db/schema';
 import { loadAIConfig } from '../engine/councilEngine';
+import { isAIConfigured } from '../engine/llmRouter';
 import { MarkdownView } from '../engine/markdown';
 import { askOracle } from '../engine/oracleEngine';
 import { useVault } from '../state/VaultContext';
 import { ThroneCrest, WaxSealIcon } from './Icons';
 
 const STARTER_PROMPTS = [
-  'Summarize everything in my collective vault',
+  'Summarize everything in my vault',
   'Steelman both Proposition & Opposition sides of my core claims',
-  'Where do my Scrolls contradict or challenge each other?',
+  'Where do my notes contradict or challenge each other?',
   'Extract key rules, obligations, and citations across my sources',
 ];
 
 /**
- * The Oracle — Conversational Hybrid RAG Chamber to talk directly to your
- * ENTIRE collective repository (every Scroll, PDF page, DOCX, tag & edge).
+ * Ask Library — Conversational Hybrid RAG view to talk directly to your
+ * entire repository (every note, PDF page, DOCX, tag & link).
  * Works 100% offline with cited local synthesis, and upgrades automatically
- * to live generative chat when a BYO-LLM key is set in Settings → AI Bridge.
+ * to live generative chat when a free API key or Local Ollama is set in Settings → AI Bridge.
  */
 export function OracleChat() {
   const {
@@ -54,7 +55,7 @@ export function OracleChat() {
   const bottomRef = useRef(null);
 
   const aiConfig = loadAIConfig();
-  const aiEnabled = Boolean(aiConfig?.apiKey || aiConfig?.provider === 'ollama');
+  const aiEnabled = isAIConfigured(aiConfig);
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
 
   const activeThread = useMemo(
@@ -107,6 +108,7 @@ export function OracleChat() {
         index: vaultIndex,
         domains,
         domainFilter: scopeDomainId || null,
+        edgeTypeMap: EDGE_TYPE_MAP,
       });
 
       const assistantMsg = {
@@ -142,7 +144,7 @@ export function OracleChat() {
         messages: [...nextHistory, assistantMsg],
       });
     } catch (err) {
-      showToast(err?.message || 'Oracle query failed', 'warn');
+      showToast(err?.message || 'Library query failed', 'warn');
     } finally {
       setBusy(false);
     }
@@ -150,14 +152,14 @@ export function OracleChat() {
 
   const handleSealAnswer = async (msg) => {
     const uniqueNoteIds = Array.from(new Set((msg.citations || []).map((c) => c.noteId))).filter((id) => vaultIndex.noteMap.has(id));
-    const title = (activeThread?.title || 'Oracle Synthesis').slice(0, 62);
+    const title = (activeThread?.title || 'Library Synthesis').slice(0, 62);
     const created = await createNote(
       {
         title,
         domainId: domains[0]?.id,
         maturity: 'decree',
-        tags: ['oracle', 'synthesis'],
-        source: `The Oracle (${new Date().toLocaleDateString()})`,
+        tags: ['synthesis'],
+        source: `Ask Library (${new Date().toLocaleDateString()})`,
         content: `# ${title}\n\n${msg.content}\n`,
       },
       false
@@ -167,10 +169,10 @@ export function OracleChat() {
         sourceId: created.id,
         targetId: id,
         type: 'derives_from',
-        rationale: 'Cited during Oracle conversation',
+        rationale: 'Cited during Ask Library conversation',
       });
     }
-    showToast(`Sealed Oracle insight as Decree «${created.title}»`);
+    showToast(`Saved answer as Final «${created.title}»`);
     openNote(created.id);
   };
 
@@ -183,21 +185,21 @@ export function OracleChat() {
             type="button"
             className="rk-btn rk-btn-primary"
             style={{ width: '100%' }}
-            onClick={() => createOracleThread({ title: 'New Inquiry', scopeDomainId })}
+            onClick={() => createOracleThread({ title: 'New Conversation', scopeDomainId })}
           >
             <Plus size={14} /> New Conversation
           </button>
 
           <select
-            aria-label="Repository scope for The Oracle"
+            aria-label="Repository scope for Ask Library"
             value={scopeDomainId}
             onChange={(e) => setScopeDomainId(e.target.value)}
             style={{ fontSize: 11.5, padding: '5px 7px' }}
           >
-            <option value="">Scope: Entire Repo ({notes.length})</option>
+            <option value="">Scope: Entire Library ({notes.length})</option>
             {domains.map((d) => (
               <option key={d.id} value={d.id}>
-                Chamber: {d.name}
+                Sector: {d.name}
               </option>
             ))}
           </select>
@@ -214,18 +216,18 @@ export function OracleChat() {
             }}
             onClick={() => openSettings('ai')}
           >
-            <span>{aiEnabled ? `Live AI · ${aiConfig.model || aiConfig.provider}` : 'Local Offline RAG'}</span>
+            <span>{aiEnabled ? `Live AI · ${aiConfig.model || aiConfig.provider}` : 'Local Offline Search'}</span>
             <Sparkles size={11} />
           </button>
         </div>
 
         <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 3 }}>
           <div className="rk-nav-section-label" style={{ padding: '4px 6px' }}>
-            <span>Inquiries ({oracleThreads.length})</span>
+            <span>Threads ({oracleThreads.length})</span>
           </div>
           {oracleThreads.length === 0 ? (
             <div style={{ fontSize: 11.5, color: 'var(--text-faint)', padding: '12px 8px' }}>
-              Start a conversation to ask anything across all your Scrolls and PDFs.
+              Start a conversation to ask anything across all your notes and PDFs.
             </div>
           ) : (
             oracleThreads.map((th) => (
@@ -267,10 +269,10 @@ export function OracleChat() {
                 <ThroneCrest size={28} color="#c89b5a" />
               </div>
               <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 22, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                Speak to the Keep
+                Ask Library
               </h2>
               <p style={{ maxWidth: 480, fontSize: 13.5, color: 'var(--text-secondary)', margin: 0, lineHeight: 1.55 }}>
-                Ask anything across your collective <strong>{notes.length} Scrolls</strong>, extracted PDF pages, and <strong>{vaultIndex.edges.length} relationships</strong>. Every answer cites exact sources and graph tensions.
+                Ask anything across your <strong>{notes.length} notes</strong>, extracted PDF pages, and <strong>{vaultIndex.edges.length} links</strong>. Every answer cites exact sources and graph tensions.
               </p>
 
               <div className="rk-oracle-starters">

@@ -678,8 +678,8 @@ export function VaultProvider({ children }) {
       if (!clean) return null;
       const existing = notes.find(
         (n) =>
-          n.title.toLowerCase() === clean.toLowerCase() ||
-          (n.aliases || []).some((a) => String(a).toLowerCase() === clean.toLowerCase())
+          String(n.title || '').toLowerCase() === clean.toLowerCase() ||
+          (n.aliases || []).some((a) => String(a || '').toLowerCase() === clean.toLowerCase())
       );
       if (existing) {
         setActiveNoteId(existing.id);
@@ -689,12 +689,12 @@ export function VaultProvider({ children }) {
       const forged = await createNote({
         title: clean,
         maturity: 'whisper',
-        content: `# ${clean}\n\nForged from a chamber reference. Capture the core claim, evidence, and opposing tension below.\n`,
+        content: `# ${clean}\n\nCreated from a link reference. Capture the core claim, evidence, and opposing tension below.\n`,
       });
-      showToast(`Forged new scroll «${clean}»`);
+      showToast(`Created new note «${clean}»`);
       return forged;
     },
-    [notes, createNote, showToast]
+    [notes, createNote, showToast, setActiveNoteId]
   );
 
   const openDailyChronicle = useCallback(async () => {
@@ -709,11 +709,11 @@ export function VaultProvider({ children }) {
       domainId: resolveDomainId('history', domains),
       maturity: 'whisper',
       tags: ['chronicle', 'daily'],
-      content: `# ${title}\n\n## Morning Signal\nWhat single question deserves the Throne's undivided focus today?\n\n## Sparks & Observations\n- \n\n## Connections Forged\n- \n\n## Evening Audit\nWhat assumption changed today?\n`,
+      content: `# ${title}\n\n## Morning Signal\nWhat single question deserves undivided focus today?\n\n## Sparks & Observations\n- \n\n## Connections\n- \n\n## Evening Audit\nWhat assumption changed today?\n`,
     });
     showToast(`Opened ${title}`);
     return created;
-  }, [notes, openNote, createNote, showToast]);
+  }, [notes, openNote, createNote, showToast, resolveDomainId, domains]);
 
   const fetchRevisions = useCallback((noteId) => getRevisionsForNote(noteId), []);
   const fetchAttachments = useCallback((noteId) => getAttachmentsForNote(noteId), []);

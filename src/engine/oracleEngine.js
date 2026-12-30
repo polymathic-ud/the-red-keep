@@ -8,9 +8,10 @@
  * Seamlessly upgrades to live LLM answers when a BYO key is configured in Settings.
  */
 
-import { EDGE_TYPE_MAP } from '../db/schema';
+import { EDGE_TYPE_MAP as DEFAULT_EDGE_TYPE_MAP } from '../db/schema';
 import { stem, tokenize } from './cognitive';
 import { loadAIConfig } from './councilEngine';
+import { isAIConfigured } from './llmRouter';
 
 /**
  * Splits every note into crisp retrievable chunks, preserving `## Page N` PDF sections.
@@ -18,6 +19,8 @@ import { loadAIConfig } from './councilEngine';
 export function buildPassageChunks(notes) {
   const chunks = [];
   for (const note of notes) {
+    const safeTitle = String(note.title || 'Untitled');
+    const safeTags = Array.isArray(note.tags) ? note.tags.map((t) => String(t || '')) : [];
     const raw = String(note.content || '').replace(/\r\n/g, '\n');
     const lines = raw.split('\n');
     let section = 'Overview';
@@ -29,12 +32,12 @@ export function buildPassageChunks(notes) {
       if (text.length < 30) return;
       // Sub-chunk very long sections (~750 chars each)
       if (text.length <= 820) {
-        chunks.push({ noteId: note.id, noteTitle: note.title, domainId: note.domainId, tags: note.tags || [], section, text });
+        chunks.push({ noteId: note.id, noteTitle: safeTitle, domainId: note.domainId, tags: safeTags, section, text });
       } else {
         for (let i = 0; i < text.length; i += 680) {
           const slice = text.slice(i, i + 780).trim();
           if (slice.length >= 40) {
-            chunks.push({ noteId: note.id, noteTitle: note.title, domainId: note.domainId, tags: note.tags || [], section, text: slice });
+            chunks.push({ noteId: note.id, noteTitle: safeTitle, domainId: note.domainId, tags: safeTags, section, text: slice });
           }
         }
       }
@@ -62,11 +65,11 @@ export function buildPassageChunks(notes) {
     if (!chunks.some((c) => c.noteId === note.id)) {
       chunks.push({
         noteId: note.id,
-        noteTitle: note.title,
+        noteTitle: safeTitle,
         domainId: note.domainId,
-        tags: note.tags || [],
+        tags: safeTags,
         section: 'Title',
-        text: raw.slice(0, 600).trim() || note.title,
+        text: raw.slice(0, 600).trim() || safeTitle,
       });
     }
   }
@@ -87,14 +90,16 @@ export function retrievePassages(query, notes, index, opts = {}) {
   const chunks = buildPassageChunks(scopedNotes);
   const N = chunks.length || 1;
 
-  // Document frequency across chunks
+  // Document frequency across chunks (precompute title tokens once per chunk)
   const df = new Map();
   const chunkTokensList = chunks.map((ch) => {
+    const titleToks = new Set(tokenize(ch.noteTitle));
+    const tagStems = new Set(ch.tags.map((t) => stem(t)));
     const toks = tokenize(`${ch.noteTitle} ${ch.tags.join(' ')} ${ch.section} ${ch.text}`);
     const tf = new Map();
     for (const t of toks) tf.set(t, (tf.get(t) || 0) + 1);
     for (const t of tf.keys()) df.set(t, (df.get(t) || 0) + 1);
-    return { tf, len: toks.length || 1 };
+    return { tf, len: toks.length || 1, titleToks, tagStems };
   });
 
   const avgLen = chunkTokensList.reduce((acc, x) => acc + x.len, 0) / N;
@@ -104,7 +109,7 @@ export function retrievePassages(query, notes, index, opts = {}) {
   const scored = [];
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i];
-    const { tf, len } = chunkTokensList[i];
+    const { tf, len, titleToks, tagStems } = chunkTokensList[i];
     let score = 0;
     let matchedTerms = 0;
 
@@ -116,9 +121,8 @@ export function retrievePassages(query, notes, index, opts = {}) {
         const bm25 = idf * ((freq * (k1 + 1)) / (freq + k1 * (1 - b + b * (len / avgLen))));
         score += bm25;
       }
-      // Title match bonus
-      if (tokenize(ch.noteTitle).includes(qt)) score += 1.65;
-      if (ch.tags.some((t) => stem(t) === qt)) score += 0.9;
+      if (titleToks.has(qt)) score += 1.65;
+      if (tagStems.has(qt)) score += 0.9;
     }
 
     // Exact phrase match bonus
@@ -131,7 +135,7 @@ export function retrievePassages(query, notes, index, opts = {}) {
   }
 
   // Fallback for broad overview questions ("summarize my vault", "what do I have")
-  const isOverview = /\b(overview|summarize|summary|all\s+scrolls?|all\s+files?|what\s+(is|are)\s+in|everything|collective|inventory|list\s+my)\b/i.test(qClean);
+  const isOverview = /\b(overview|summarize|summary|all\s+notes?|all\s+scrolls?|all\s+files?|what\s+(is|are)\s+in|everything|collective|inventory|list\s+my)\b/i.test(qClean);
   if ((!scored.length || isOverview) && scopedNotes.length) {
     const topHubs = index.hubs
       .filter((h) => !domainFilter || h.note.domainId === domainFilter)
@@ -139,10 +143,10 @@ export function retrievePassages(query, notes, index, opts = {}) {
     const fallbackPassages = topHubs.map((h) => {
       const ch = chunks.find((c) => c.noteId === h.note.id) || {
         noteId: h.note.id,
-        noteTitle: h.note.title,
+        noteTitle: String(h.note.title || 'Untitled'),
         domainId: h.note.domainId,
         section: 'Overview',
-        text: (h.note.content || '').slice(0, 400),
+        text: String(h.note.content || '').slice(0, 400),
       };
       return { ...ch, score: 1 + h.centrality, matchedTerms: 1, matchRatio: 1 };
     });
@@ -180,12 +184,12 @@ export function retrievePassages(query, notes, index, opts = {}) {
 /**
  * Generates an insightful, cleanly cited offline answer grounded strictly in retrieved passages & graph edges.
  */
-function buildLocalOracleAnswer(query, retrieval, index, domains) {
+function buildLocalOracleAnswer(query, retrieval, index, domains, edgeTypeMap = DEFAULT_EDGE_TYPE_MAP) {
   const { passages, relatedEdges, isOverview } = retrieval;
   const domainMap = new Map(domains.map((d) => [d.id, d]));
 
   if (!passages.length) {
-    return `I searched every Scroll and extracted PDF page in your vault, but found no passages matching **"${query}"**.\n\nTry:\n- Using broader keywords or a Scroll title\n- Asking **"Summarize everything in my vault"** for a collective overview\n- Importing relevant PDFs or notes via **Settings → Vault I/O**`;
+    return `I searched every note and extracted PDF page in your vault, but found no passages matching **"${query}"**.\n\nTry:\n- Using broader keywords or a note title\n- Asking **"Summarize everything in my vault"** for a collective overview\n- Importing relevant PDFs or notes via **Settings → Uploads & Backups**`;
   }
 
   const uniqueNotes = [];
@@ -206,12 +210,12 @@ function buildLocalOracleAnswer(query, retrieval, index, domains) {
       })
       .filter(Boolean)
       .join(' · ');
-    lines.push(`### Collective Repository Snapshot`);
-    lines.push(`Your Keep holds **${index.noteMap.size} Scrolls** across ${domSummary || 'your Chambers'}, connected by **${index.edges.length} relationships** (${index.contradictions.length} tension${index.contradictions.length === 1 ? '' : 's'}).`);
+    lines.push(`### Library Snapshot`);
+    lines.push(`Your vault holds **${index.noteMap.size} notes** across ${domSummary || 'your sectors'}, connected by **${index.edges.length} links** (${index.contradictions.length} conflict${index.contradictions.length === 1 ? '' : 's'}).`);
     lines.push('');
-    lines.push('**Key Scrolls & Passages:**');
+    lines.push('**Key Notes & Passages:**');
   } else {
-    lines.push(`Across your collective vault, **${uniqueNotes.length} Scroll${uniqueNotes.length === 1 ? '' : 's'}** speak directly to **"${query}"**:`);
+    lines.push(`Across your vault, **${uniqueNotes.length} note${uniqueNotes.length === 1 ? '' : 's'}** speak directly to **"${query}"**:`);
     lines.push('');
   }
 
@@ -228,26 +232,26 @@ function buildLocalOracleAnswer(query, retrieval, index, domains) {
 
   if (tensions.length > 0) {
     lines.push('');
-    lines.push('**Active Tensions & Contradictions in Graph:**');
+    lines.push('**Active Tensions & Contradictions:**');
     for (const e of tensions.slice(0, 4)) {
       const a = index.noteMap.get(e.sourceId);
       const b = index.noteMap.get(e.targetId);
       if (!a || !b) continue;
-      lines.push(`- [[${a.title}]] *${EDGE_TYPE_MAP[e.type]?.verb || e.type}* [[${b.title}]]${e.rationale ? ` — ${e.rationale}` : ''}`);
+      lines.push(`- [[${a.title}]] *${edgeTypeMap[e.type]?.verb || e.type}* [[${b.title}]]${e.rationale ? ` — ${e.rationale}` : ''}`);
     }
   } else if (otherEdges.length > 0) {
     lines.push('');
-    lines.push('**Connected Thread Inside Your Graph:**');
+    lines.push('**Connected Graph Thread:**');
     for (const e of otherEdges) {
       const a = index.noteMap.get(e.sourceId);
       const b = index.noteMap.get(e.targetId);
       if (!a || !b) continue;
-      lines.push(`- [[${a.title}]] *${EDGE_TYPE_MAP[e.type]?.verb || e.type}* [[${b.title}]]`);
+      lines.push(`- [[${a.title}]] *${edgeTypeMap[e.type]?.verb || e.type}* [[${b.title}]]`);
     }
   }
 
   lines.push('');
-  lines.push('*Running in local offline synthesis mode. Add your own API key in **Settings → AI Bridge** to switch The Oracle to full generative LLM conversation over these exact cited passages.*');
+  lines.push('*Running in local offline search mode. Add a free API key (Groq / Gemini / OpenRouter) or choose Local Ollama in **Settings → AI Bridge** to enable full generative Q&A over these cited passages.*');
   return lines.join('\n');
 }
 
@@ -255,14 +259,22 @@ function buildLocalOracleAnswer(query, retrieval, index, domains) {
  * Main entry point: answers a conversational turn over the collective repo.
  * Automatically uses live BYO-LLM if configured, otherwise crisp local cited synthesis.
  */
-export async function askOracle({ query, history = [], notes, index, domains, domainFilter = null }) {
+export async function askOracle({
+  query,
+  history = [],
+  notes,
+  index,
+  domains,
+  domainFilter = null,
+  edgeTypeMap = DEFAULT_EDGE_TYPE_MAP,
+}) {
   const retrieval = retrievePassages(query, notes, index, { limit: 8, domainFilter });
   const cfg = loadAIConfig();
-  const hasAI = Boolean(cfg?.apiKey || cfg?.provider === 'ollama');
+  const hasAI = isAIConfigured(cfg);
 
   if (!hasAI) {
     return {
-      text: buildLocalOracleAnswer(query, retrieval, index, domains),
+      text: buildLocalOracleAnswer(query, retrieval, index, domains, edgeTypeMap),
       mode: 'local',
       citations: retrieval.passages,
       relatedEdges: retrieval.relatedEdges,
@@ -279,19 +291,19 @@ export async function askOracle({ query, history = [], notes, index, domains, do
     .map((e) => {
       const a = index.noteMap.get(e.sourceId)?.title;
       const b = index.noteMap.get(e.targetId)?.title;
-      return a && b ? `- [[${a}]] ${EDGE_TYPE_MAP[e.type]?.verb || e.type} [[${b}]]${e.rationale ? ` (${e.rationale})` : ''}` : null;
+      return a && b ? `- [[${a}]] ${edgeTypeMap[e.type]?.verb || e.type} [[${b}]]${e.rationale ? ` (${e.rationale})` : ''}` : null;
     })
     .filter(Boolean)
     .join('\n');
 
-  const systemPrompt = `You are The Oracle, the collective intelligence of the user's personal knowledge repository ("The Red Keep").
-Answer using ONLY the retrieved Scrolls, PDF pages, and graph relationships below.
-Always cite sources inline using exact [[Scroll Title]] wikilink syntax (e.g., [[${retrieval.passages[0]?.noteTitle || 'Scroll Title'}]]) and include page references when given.
+  const systemPrompt = `You are the collective library assistant inside the user's personal knowledge repository ("The Red Keep").
+Answer using ONLY the retrieved notes, PDF pages, and graph relationships below.
+Always cite sources inline using exact [[Note Title]] wikilink syntax (e.g., [[${retrieval.passages[0]?.noteTitle || 'Note Title'}]]) and include page references when given.
 Be incisive, structured, analytical, and honest whenever the vault lacks evidence to answer something.`;
 
   const recentTurns = history.slice(-6).map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
-    content: m.content.slice(0, 1000),
+    content: String(m.content || '').slice(0, 1000),
   }));
 
   const augmentedUserMsg = `Question: ${query}\n\n--- RETRIEVED REPOSITORY PASSAGES ---\n${contextText || '(No matching passages found)'}\n\n--- GRAPH RELATIONSHIPS ---\n${edgeText || '(None)'}`;
@@ -323,28 +335,83 @@ Be incisive, structured, analytical, and honest whenever the vault lacks evidenc
     };
   }
 
+  const isLocalOllama =
+    cfg.provider === 'ollama' ||
+    /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(cfg.endpoint || '');
+
+  if (isLocalOllama) {
+    const base = (cfg.endpoint || 'http://localhost:11434')
+      .replace(/\/v1\/chat\/completions\/?$/i, '')
+      .replace(/\/api\/chat\/?$/i, '')
+      .replace(/\/+$/, '');
+    const res = await fetch(`${base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.model || 'qwen2.5:3b',
+        stream: false,
+        keep_alive: '30m',
+        options: { temperature: 0.4, num_predict: 900, num_ctx: 4096 },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...recentTurns,
+          { role: 'user', content: augmentedUserMsg },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 160)}`);
+    const data = await res.json();
+    return {
+      text: data?.message?.content?.trim() || 'Empty response from Ollama.',
+      mode: 'ai',
+      model: cfg.model || 'qwen2.5:3b',
+      citations: retrieval.passages,
+      relatedEdges: retrieval.relatedEdges,
+    };
+  }
+
+  const endpoint = cfg.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
+  const model = cfg.model || 'openai/gpt-oss-20b';
   const headers = { 'Content-Type': 'application/json' };
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
-  const res = await fetch(cfg.endpoint || 'https://api.openai.com/v1/chat/completions', {
+  if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
+    headers['HTTP-Referer'] = window.location.origin;
+    headers['X-Title'] = 'The Red Keep';
+  }
+  const payload = {
+    model,
+    temperature: 0.45,
+    max_tokens: 900,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...recentTurns,
+      { role: 'user', content: augmentedUserMsg },
+    ],
+  };
+  if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(model)) {
+    payload.reasoning_effort = 'low';
+    payload.max_tokens = 1200;
+  }
+
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: cfg.model || 'gpt-4o-mini',
-      temperature: 0.45,
-      max_tokens: 900,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...recentTurns,
-        { role: 'user', content: augmentedUserMsg },
-      ],
-    }),
+    body: JSON.stringify(payload),
   });
+  if (res.status === 400 && payload.reasoning_effort) {
+    delete payload.reasoning_effort;
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
   if (!res.ok) throw new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 160)}`);
   const data = await res.json();
   return {
     text: data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.',
     mode: 'ai',
-    model: cfg.model || 'gpt-4o-mini',
+    model,
     citations: retrieval.passages,
     relatedEdges: retrieval.relatedEdges,
   };

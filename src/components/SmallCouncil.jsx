@@ -21,6 +21,7 @@ import {
   invokeCouncilAI,
   loadAIConfig,
 } from '../engine/councilEngine';
+import { isAIConfigured } from '../engine/llmRouter';
 import { retrievePassages } from '../engine/oracleEngine';
 import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
@@ -425,8 +426,8 @@ export function SmallCouncil() {
 
   const seatPrompts = useMemo(() => {
     if (!activeSession) return {};
-    return buildCouncilPrompts(activeSession, notes, vaultIndex, domains);
-  }, [activeSession, notes, vaultIndex, domains]);
+    return buildCouncilPrompts(activeSession, notes, vaultIndex, domains, COUNCIL_SEATS);
+  }, [activeSession, notes, vaultIndex, domains, COUNCIL_SEATS]);
 
   const updateSession = (patch) => {
     if (!activeSession) return;
@@ -454,12 +455,14 @@ export function SmallCouncil() {
     const pool = [...notes].sort(() => Math.random() - 0.5);
     const a = pool[0];
     const b = pool.find((n) => n.domainId !== a.domainId) || pool[1];
+    const aTitle = String(a.title || 'Untitled');
+    const bTitle = String(b.title || 'Untitled');
     createCouncilSession({
-      title: `Collision: ${a.title.slice(0, 22)} × ${b.title.slice(0, 22)}`,
-      question: `What novel insight, argument, or legal synthesis emerges by fusing "${a.title}" with "${b.title}"?`,
+      title: `Collision: ${aTitle.slice(0, 22)} × ${bTitle.slice(0, 22)}`,
+      question: `What novel insight, argument, or legal synthesis emerges by fusing "${aTitle}" with "${bTitle}"?`,
       focusNoteIds: [a.id, b.id],
     });
-    showToast('Summoned cross-domain collision');
+    showToast('Started cross-sector collision');
   };
 
   const handlePullAuthorities = () => {
@@ -471,7 +474,7 @@ export function SmallCouncil() {
     }
     const { passages, relatedEdges } = retrievePassages(query, notes, vaultIndex, { limit: 6 });
     if (!passages.length) {
-      showToast('No matching Scrolls found in your vault yet.');
+      showToast('No matching notes found in your vault yet.');
       return;
     }
     const uniqueNoteIds = Array.from(new Set(passages.map((p) => p.noteId)));
@@ -500,20 +503,20 @@ export function SmallCouncil() {
           : prevOpp,
       },
     });
-    showToast(`Pulled ${uniqueNoteIds.length} relevant Scroll${uniqueNoteIds.length === 1 ? '' : 's'} into Moot brief`);
+    showToast(`Pulled ${uniqueNoteIds.length} relevant note${uniqueNoteIds.length === 1 ? '' : 's'} into brief`);
   };
 
   const handleAskAI = async (seat) => {
     if (!activeSession) return;
     const cfg = loadAIConfig();
-    if (!cfg?.apiKey && cfg?.provider !== 'ollama') {
-      showToast('Add your own API key in Settings → AI Bridge to invoke live models.');
+    if (!isAIConfigured(cfg)) {
+      showToast('Add a free API key or choose Local Ollama in Settings → AI Bridge.');
       setSettingsOpen(true);
       return;
     }
     setAiBusySeat(seat.id);
     try {
-      const promptText = seatPrompts[seat.id]?.prompt || seat.prompts[0];
+      const promptText = seatPrompts[seat.id]?.prompt || seat.prompts?.[0] || 'Analyze this carefully.';
       const answer = await invokeCouncilAI({
         config: cfg,
         seat,
@@ -525,7 +528,7 @@ export function SmallCouncil() {
       updateEntry(seat.id, existing ? `${existing}\n\n${answer}` : answer);
       showToast(`${seat.title} responded`);
     } catch (err) {
-      showToast(err.message || 'AI request failed');
+      showToast(err?.message || 'AI request failed', 'warn');
     } finally {
       setAiBusySeat(null);
     }
@@ -543,12 +546,12 @@ export function SmallCouncil() {
         m.weighing ? `**Decision Criterion / Verdict:** ${m.weighing.trim()}` : '',
       ].filter(Boolean).join('\n\n');
       updateSession({ synthesis: draft });
-      showToast('Compiled Moot & Debate summary');
+      showToast('Compiled Debate / Moot summary');
       return;
     }
-    const draft = compileLocalSynthesis(activeSession, focusNotes);
+    const draft = compileLocalSynthesis(activeSession, focusNotes, COUNCIL_SEATS);
     updateSession({ synthesis: draft });
-    showToast('Compiled offline Council synthesis');
+    showToast('Compiled offline summary');
   };
 
   const handleSealAsDecree = async () => {
@@ -556,14 +559,14 @@ export function SmallCouncil() {
     const lines = [
       `# ${activeSession.title}`,
       '',
-      `> **${mode === 'moot' ? 'Motion / Issue' : 'Council Question'}:** ${activeSession.question || activeSession.title}`,
+      `> **${mode === 'moot' ? 'Motion / Issue' : 'Central Question'}:** ${activeSession.question || activeSession.title}`,
       '',
     ];
     if (focusNotes.length) {
-      lines.push(`**Authorities & Source Scrolls:** ${focusNotes.map((n) => `[[${n.title}]]`).join(' · ')}`, '');
+      lines.push(`**Authorities & Source Notes:** ${focusNotes.map((n) => `[[${n.title}]]`).join(' · ')}`, '');
     }
     if (activeSession.synthesis?.trim()) {
-      lines.push('## Sovereign Synthesis', activeSession.synthesis.trim(), '');
+      lines.push('## Final Summary', activeSession.synthesis.trim(), '');
     }
     if (mode === 'moot') {
       lines.push(mootFormat === 'mootcourt' ? '## Moot Court Memorial Outline' : '## Debate (BP/AP) Case Brief');
@@ -573,7 +576,7 @@ export function SmallCouncil() {
         lines.push(`### ${mp.title}`, val, '');
       }
     } else {
-      lines.push('## Council Deliberations');
+      lines.push('## 6-Angle Analysis');
       for (const s of COUNCIL_SEATS) {
         const val = (activeSession.entries?.[s.id] || '').trim();
         if (!val) continue;
@@ -581,13 +584,14 @@ export function SmallCouncil() {
       }
     }
 
+    const cleanTitle = String(activeSession.title || '').replace(/^Collision:\s*/i, '').replace(/^Council:\s*/i, '').slice(0, 64) || 'Final Brief';
     const newNote = await createNote(
       {
-        title: activeSession.title.replace(/^Collision:\s*/i, '').replace(/^Council:\s*/i, '').slice(0, 64) || 'Royal Decree',
+        title: cleanTitle,
         domainId: focusNotes[0]?.domainId || domains[0]?.id,
         maturity: 'decree',
-        tags: mode === 'moot' ? ['decree', mootFormat === 'mootcourt' ? 'moot' : 'debate'] : ['decree', 'council'],
-        source: `Small Council ${mode === 'moot' ? (mootFormat === 'mootcourt' ? 'Moot Brief' : 'Debate Brief') : 'Session'} (${new Date().toLocaleDateString()})`,
+        tags: mode === 'moot' ? ['final', mootFormat === 'mootcourt' ? 'moot' : 'debate'] : ['final', 'analysis'],
+        source: `Debate Lab ${mode === 'moot' ? (mootFormat === 'mootcourt' ? 'Moot Brief' : 'Debate Brief') : 'Session'} (${new Date().toLocaleDateString()})`,
         content: lines.join('\n'),
       },
       false
@@ -598,12 +602,12 @@ export function SmallCouncil() {
         sourceId: newNote.id,
         targetId: fn.id,
         type: 'derives_from',
-        rationale: `Forged during ${mode === 'moot' ? 'Moot / Debate prep' : 'Small Council deliberation'}: ${activeSession.title}`,
+        rationale: `Created during ${mode === 'moot' ? 'Debate / Moot prep' : '6-Angle analysis'}: ${activeSession.title}`,
       });
     }
 
     saveCouncilSession({ ...activeSession, sealedNoteId: newNote.id });
-    showToast(`Sealed as Decree «${newNote.title}»`);
+    showToast(`Saved as Final «${newNote.title}»`);
     openNote(newNote.id);
   };
 
@@ -1016,9 +1020,9 @@ export function SmallCouncil() {
               {activeSession.sealedNoteId && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--sage)' }}>
                   <ScrollText size={13.5} />
-                  <span>Sealed into your Codex:</span>
+                  <span>Saved to Notes:</span>
                   <button type="button" className="rk-wikilink" onClick={() => openNote(activeSession.sealedNoteId)}>
-                    Open Decree
+                    Open Final
                   </button>
                 </div>
               )}

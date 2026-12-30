@@ -1,12 +1,13 @@
-import { COUNCIL_SEATS } from '../db/schema';
+import { COUNCIL_SEATS as DEFAULT_COUNCIL_SEATS } from '../db/schema';
 import { cosineSimilarity, extractKeywords, findRelatedNotes } from './cognitive';
+import { isAIConfigured } from './llmRouter';
 
 /**
  * Generates deeply vault-aware Small Council prompts by colliding the session's
  * question and focus notes against real TF-IDF neighbors, contradictions, and
  * distant cross-domain notes from the user's Red Keep archive.
  */
-export function buildCouncilPrompts(session, notes, index, domains) {
+export function buildCouncilPrompts(session, notes, index, domains, councilSeats = DEFAULT_COUNCIL_SEATS) {
   const focusNotes = (session.focusNoteIds || [])
     .map((id) => index.noteMap.get(id))
     .filter(Boolean);
@@ -53,25 +54,26 @@ export function buildCouncilPrompts(session, notes, index, domains) {
   const questionLabel = session.question?.trim() || (primary ? primary.title : 'this subject');
 
   const promptsBySeat = {};
-  for (const seat of COUNCIL_SEATS) {
-    const basePrompt = seat.prompts[(session.promptSeed || 0) % seat.prompts.length];
+  for (const seat of councilSeats) {
+    const promptList = Array.isArray(seat.prompts) && seat.prompts.length ? seat.prompts : ['Examine this question carefully.'];
+    const basePrompt = promptList[(session.promptSeed || 0) % promptList.length];
     let contextual = basePrompt;
 
     if (seat.id === 'creative' && distantNote) {
-      const domName = domainMap.get(distantNote.domainId)?.name || 'a distant chamber';
-      contextual = `Cross-Domain Collision: How does «${distantNote.title}» (from ${domName}) unexpectedly mirror or unlock "${questionLabel}"? ${basePrompt}`;
+      const domName = domainMap.get(distantNote.domainId)?.name || 'a distant sector';
+      contextual = `Cross-Sector Collision: How does «${distantNote.title}» (from ${domName}) unexpectedly mirror or unlock "${questionLabel}"? ${basePrompt}`;
     } else if (seat.id === 'systems' && primary) {
       const degree = index.undirMap.get(primary.id)?.size || 0;
-      contextual = `«${primary.title}» currently touches ${degree} linked concept${degree === 1 ? '' : 's'}. If you amplify this thesis tenfold across those loops, what breaks first? ${basePrompt}`;
+      contextual = `«${primary.title}» currently touches ${degree} linked note${degree === 1 ? '' : 's'}. If you amplify this thesis tenfold across those loops, what breaks first? ${basePrompt}`;
     } else if (seat.id === 'analytical' && relatedOutside) {
-      contextual = `Compare against «${relatedOutside.title}» (your closest neighboring scroll). Where do their underlying mechanisms diverge—and what observation would falsify your favored view?`;
+      contextual = `Compare against «${relatedOutside.title}» (your closest neighboring note). Where do their underlying mechanisms diverge—and what observation would falsify your favored view?`;
     } else if (seat.id === 'critical' && activeContradictions.length > 0) {
       const c = activeContradictions[0];
       contextual = `Active Vault Tension: «${c.a.title}» is flagged against «${c.b.title}»${c.edge.rationale ? ` ("${c.edge.rationale}")` : ''}. Steelman the side you are currently resisting most.`;
     } else if (seat.id === 'first_principles' && focusKeywords.length > 0) {
       contextual = `Strip away the vocabulary (${focusKeywords.join(', ')}). State the irreducible constraint underneath "${questionLabel}" using plain physical or logical terms.`;
     } else if (seat.id === 'synthesis' && focusNotes.length >= 2) {
-      contextual = `You are colliding ${focusNotes.map((n) => `«${n.title}»`).join(' × ')}. Compress their synthesis into one memorable, actionable Decree under 25 words.`;
+      contextual = `You are colliding ${focusNotes.map((n) => `«${n.title}»`).join(' × ')}. Compress their synthesis into one memorable, actionable Final under 25 words.`;
     }
 
     promptsBySeat[seat.id] = {
@@ -88,19 +90,21 @@ export function buildCouncilPrompts(session, notes, index, domains) {
 /**
  * Generates an instant offline dialectical synthesis draft combining all filled Council entries.
  */
-export function compileLocalSynthesis(session, focusNotes) {
-  const filled = COUNCIL_SEATS.filter((s) => (session.entries?.[s.id] || '').trim().length > 0);
+export function compileLocalSynthesis(session, focusNotes, councilSeats = DEFAULT_COUNCIL_SEATS) {
+  const filled = councilSeats.filter((s) => (session.entries?.[s.id] || '').trim().length > 0);
   if (!filled.length) {
-    return 'Fill at least one Council seat to distill a synthesis draft.';
+    return 'Fill at least one angle to compile a synthesis draft.';
   }
   const refs = focusNotes.map((n) => `[[${n.title}]]`).join(', ');
   const parts = [];
   parts.push(`**Core Question:** ${session.question || session.title}`);
-  if (refs) parts.push(`**Source Scrolls:** ${refs}`);
+  if (refs) parts.push(`**Source Notes:** ${refs}`);
   parts.push('');
   parts.push('**Distilled Position:**');
   for (const s of filled) {
-    const firstSentence = session.entries[s.id].trim().split(/(?<=[.!?])\s+/)[0].slice(0, 220);
+    const trimmed = session.entries[s.id].trim();
+    const firstMatch = trimmed.match(/^[\s\S]*?[.!?](?=\s|$)/);
+    const firstSentence = (firstMatch ? firstMatch[0] : trimmed).slice(0, 220);
     parts.push(`- *${s.title} (${s.lens}):* ${firstSentence}`);
   }
   return parts.join('\n');
@@ -108,8 +112,8 @@ export function compileLocalSynthesis(session, focusNotes) {
 
 /**
  * Optional BYO-LLM caller (user configures their own key in Settings; stored ONLY in localStorage).
- * Supports OpenAI-compatible chat completions endpoint (OpenAI, OpenRouter, Groq, local Ollama, etc.)
- * and Google Gemini REST API.
+ * Supports OpenAI-compatible chat completions endpoint (Groq, OpenRouter, Ollama Cloud, OpenAI, etc.),
+ * local Ollama native /api/chat, and Google Gemini REST API.
  */
 export function loadAIConfig() {
   const fallback = {
@@ -128,20 +132,24 @@ export function loadAIConfig() {
 }
 
 export function saveAIConfig(cfg) {
-  localStorage.setItem('rk_ai_config', JSON.stringify(cfg));
+  try {
+    localStorage.setItem('rk_ai_config', JSON.stringify(cfg));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export async function invokeCouncilAI({ config, seat, session, focusNotes, promptText }) {
-  if (!config?.apiKey && config?.provider !== 'ollama') {
-    throw new Error('No API key configured. Open Settings → AI Bridge to add your own key, or use the offline Council prompts.');
+  if (!isAIConfigured(config)) {
+    throw new Error('No API key configured. Open Settings → AI Bridge to add a free key or choose Local Ollama.');
   }
 
   const contextBlock = focusNotes
     .map((n) => `### Note: ${n.title}\n${(n.content || '').slice(0, 900)}`)
     .join('\n\n');
 
-  const systemPrompt = `You are the ${seat.title} (${seat.lens}) on the user's Small Council inside their personal second brain. ${seat.summary} Be sharp, concise, original, and intellectually fearless (3-5 crisp sentences, zero fluff or roleplay theatrics).`;
-  const userPrompt = `Council Question: ${session.question || session.title}\n\nGuiding Lens Prompt: ${promptText}\n\nRelevant Notes from Vault:\n${contextBlock || '(No focus notes attached)'}`;
+  const systemPrompt = `You are the ${seat.title} (${seat.lens}) on the user's debate and analysis board inside their personal second brain. ${seat.summary} Be sharp, concise, original, and intellectually fearless (3-5 crisp sentences, zero fluff or roleplay theatrics).`;
+  const userPrompt = `Question / Motion: ${session.question || session.title}\n\nGuiding Lens Prompt: ${promptText}\n\nRelevant Notes from Vault:\n${contextBlock || '(No focus notes attached)'}`;
 
   if (config.provider === 'gemini') {
     const model = config.model || 'gemini-2.0-flash';
@@ -152,7 +160,7 @@ export async function invokeCouncilAI({ config, seat, session, focusNotes, promp
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.75, maxOutputTokens: 450 },
+        generationConfig: { temperature: 0.75, maxOutputTokens: 500 },
       }),
     });
     if (!res.ok) throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 180)}`);
@@ -176,7 +184,7 @@ export async function invokeCouncilAI({ config, seat, session, focusNotes, promp
         model: config.model || 'qwen2.5:3b',
         stream: false,
         keep_alive: '30m',
-        options: { temperature: 0.6, num_predict: 420, num_ctx: 3072 },
+        options: { temperature: 0.6, num_predict: 450, num_ctx: 3072 },
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -189,25 +197,40 @@ export async function invokeCouncilAI({ config, seat, session, focusNotes, promp
   }
 
   // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, OpenAI, etc.)
+  const endpoint = config.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
   const headers = { 'Content-Type': 'application/json' };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-  if ((config.endpoint || '').includes('openrouter.ai')) {
+  if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
     headers['HTTP-Referer'] = window.location.origin;
     headers['X-Title'] = 'The Red Keep';
   }
-  const res = await fetch(config.endpoint || 'https://api.groq.com/openai/v1/chat/completions', {
+  const payload = {
+    model: config.model || 'openai/gpt-oss-20b',
+    temperature: 0.7,
+    max_tokens: 550,
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+  };
+  if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
+    payload.reasoning_effort = 'low';
+    payload.max_tokens = 750;
+  }
+
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: config.model || 'openai/gpt-oss-20b',
-      temperature: 0.7,
-      max_tokens: 450,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    }),
+    body: JSON.stringify(payload),
   });
+  if (res.status === 400 && payload.reasoning_effort) {
+    delete payload.reasoning_effort;
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
   if (!res.ok) throw new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 180)}`);
   const data = await res.json();
   return data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.';

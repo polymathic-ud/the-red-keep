@@ -200,7 +200,7 @@ export function ThroneHall3D({
     });
 
     return { nodes, nodeIndexMap, sectorCounts };
-  }, [visibleNotes, domains, domainMap, vaultIndex, outerRadius]);
+  }, [visibleNotes, domains, domainMap, vaultIndex, outerRadius, MATURITY_MAP]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -787,9 +787,10 @@ export function ThroneHall3D({
             const sy = (-p.y * 0.5 + 0.5) * ch;
             if (sx < 30 || sx > cw - 30 || sy < 62 || sy > ch - 46) continue;
             shownCount += 1;
+            const rawTitle = String(nd.note.title || 'Untitled');
             rawLabels.push({
               id: nd.id,
-              text: nd.note.title.length > 28 ? `${nd.note.title.slice(0, 27)}…` : nd.note.title,
+              text: rawTitle.length > 28 ? `${rawTitle.slice(0, 27)}…` : rawTitle,
               color: isFocal ? '#ffe2a0' : hasBridge && inThread ? '#f6d892' : '#ece0ce',
               active: isFocal || (hasBridge && inThread),
               x: sx,
@@ -825,7 +826,7 @@ export function ThroneHall3D({
       envRT.dispose();
       renderer.dispose();
     };
-  }, [layout3D, visibleEdges, domains, domainFilter, outerRadius, onSelectId, onOpenNote, onWebGLFallback]);
+  }, [layout3D, visibleEdges, domains, domainFilter, outerRadius, onSelectId, onOpenNote, onWebGLFallback, EDGE_TYPE_MAP]);
 
   return (
     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>

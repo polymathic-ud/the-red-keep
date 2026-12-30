@@ -298,18 +298,21 @@ export function WarTable() {
     const dx = e.clientX - dragState.startX;
     const dy = e.clientY - dragState.startY;
     if (dragState.mode === 'pan') {
-      patchMap((m) => ({ ...m, viewport: { ...vp, x: dragState.originX + dx, y: dragState.originY + dy } }));
+      patchMap((m) => ({
+        ...m,
+        viewport: { ...(m.viewport || vp), x: dragState.originX + dx, y: dragState.originY + dy },
+      }));
     } else if (dragState.mode === 'node') {
       patchMap((m) => ({
         ...m,
-        nodes: m.nodes.map((n) =>
+        nodes: (m.nodes || []).map((n) =>
           n.id === dragState.id ? { ...n, x: Math.round(dragState.originX + dx / vp.zoom), y: Math.round(dragState.originY + dy / vp.zoom) } : n
         ),
       }));
     } else if (dragState.mode === 'frame') {
       patchMap((m) => ({
         ...m,
-        frames: m.frames.map((f) =>
+        frames: (m.frames || []).map((f) =>
           f.id === dragState.id ? { ...f, x: Math.round(dragState.originX + dx / vp.zoom), y: Math.round(dragState.originY + dy / vp.zoom) } : f
         ),
       }));
@@ -322,8 +325,11 @@ export function WarTable() {
     if (!activeMap) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    const nextZoom = Math.max(0.3, Math.min(2.0, vp.zoom * factor));
-    patchMap((m) => ({ ...m, viewport: { ...vp, zoom: nextZoom } }));
+    patchMap((m) => {
+      const curVp = m.viewport || vp;
+      const nextZoom = Math.max(0.3, Math.min(2.0, (curVp.zoom ?? 0.92) * factor));
+      return { ...m, viewport: { ...curVp, zoom: nextZoom } };
+    });
   };
 
   const exportMapToNote = async () => {
@@ -578,8 +584,8 @@ export function WarTable() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <input
                   type="text"
-                  value={fr.label}
-                  onChange={(e) => patchMap((m) => ({ ...m, frames: m.frames.map((x) => (x.id === fr.id ? { ...x, label: e.target.value } : x)) }))}
+                  value={fr.label || ''}
+                  onChange={(e) => patchMap((m) => ({ ...m, frames: (m.frames || []).map((x) => (x.id === fr.id ? { ...x, label: e.target.value } : x)) }))}
                   style={{
                     background: 'transparent',
                     border: 'none',
@@ -636,12 +642,13 @@ export function WarTable() {
                       onClick={(ev) => {
                         ev.stopPropagation();
                         if (ev.shiftKey) {
-                          patchMap((m) => ({ ...m, links: m.links.filter((x) => x.id !== l.id) }));
+                          patchMap((m) => ({ ...m, links: (m.links || []).filter((x) => x.id !== l.id) }));
                           return;
                         }
+                        if (!EDGE_TYPES.length) return;
                         const idx = EDGE_TYPES.findIndex((t) => t.id === l.type);
                         const nextType = EDGE_TYPES[(idx + 1) % EDGE_TYPES.length].id;
-                        patchMap((m) => ({ ...m, links: m.links.map((x) => (x.id === l.id ? { ...x, type: nextType } : x)) }));
+                        patchMap((m) => ({ ...m, links: (m.links || []).map((x) => (x.id === l.id ? { ...x, type: nextType } : x)) }));
                       }}
                     >
                       <rect x={-38} y={-10} width={76} height={20} rx={10} fill="#10131b" stroke={`${meta.color}aa`} strokeWidth={1} />

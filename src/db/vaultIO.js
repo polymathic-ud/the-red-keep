@@ -99,15 +99,16 @@ export async function parseMarkdownFiles(fileList, domains, defaultDomainId) {
     const text = await file.text();
     const { data, content } = parseFrontmatter(text);
     const fileStem = file.name.replace(/\.(md|markdown|txt)$/i, '').replace(/[_-]+/g, ' ').trim();
-    const title = String(data.title || fileStem || 'Imported Scroll').trim();
+    const title = String(data.title || fileStem || 'Imported Note').trim();
 
     let domainId = defaultDomainId || domains[0]?.id || 'strategy';
     if (data.domain) {
+      const targetDom = String(data.domain).toLowerCase();
       const match = domains.find(
         (d) =>
-          d.id.toLowerCase() === String(data.domain).toLowerCase() ||
-          d.name.toLowerCase() === String(data.domain).toLowerCase() ||
-          d.subtitle.toLowerCase() === String(data.domain).toLowerCase()
+          String(d?.id || '').toLowerCase() === targetDom ||
+          String(d?.name || '').toLowerCase() === targetDom ||
+          String(d?.subtitle || '').toLowerCase() === targetDom
       );
       if (match) domainId = match.id;
     }

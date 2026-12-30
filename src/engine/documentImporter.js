@@ -307,7 +307,7 @@ async function extractHtml(file) {
     else if (tag === 'h4') lines.push(`#### ${text}`);
     else if (tag === 'li') lines.push(`- ${text}`);
     else if (tag === 'blockquote') lines.push(`> ${text}`);
-    else if (tag === 'pre') lines.push(`\`\`\`\n${el.textContent.trim()}\n\`\`\``);
+    else if (tag === 'pre') lines.push(`\`\`\`\n${(el.textContent || '').trim()}\n\`\`\``);
     else lines.push(text);
   }
   return {

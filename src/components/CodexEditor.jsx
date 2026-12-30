@@ -255,7 +255,7 @@ export function CodexEditor() {
     if (!acState.open) return [];
     const q = acState.query.trim().toLowerCase();
     return notes
-      .filter((n) => n.id !== activeNote?.id && (!q || n.title.toLowerCase().includes(q) || (n.aliases || []).some((a) => a.toLowerCase().includes(q))))
+      .filter((n) => n.id !== activeNote?.id && (!q || String(n.title || '').toLowerCase().includes(q) || (n.aliases || []).some((a) => String(a || '').toLowerCase().includes(q))))
       .slice(0, 7);
   }, [acState.open, acState.query, notes, activeNote]);
 
@@ -458,13 +458,14 @@ export function CodexEditor() {
     const idx = raw.toLowerCase().indexOf(mention.term.toLowerCase());
     if (idx === -1) return;
     const matchedText = raw.slice(idx, idx + mention.term.length);
+    const safeTitle = String(activeNote?.title || 'Untitled');
     const replacement =
-      matchedText.toLowerCase() === activeNote.title.toLowerCase()
-        ? `[[${activeNote.title}]]`
-        : `[[${activeNote.title}|${matchedText}]]`;
+      matchedText.toLowerCase() === safeTitle.toLowerCase()
+        ? `[[${safeTitle}]]`
+        : `[[${safeTitle}|${matchedText}]]`;
     const nextContent = raw.slice(0, idx) + replacement + raw.slice(idx + mention.term.length);
     await updateNote(src.id, { content: nextContent });
-    showToast(`Linked «${src.title}» → «${activeNote.title}»`);
+    showToast(`Linked «${src.title}» → «${safeTitle}»`);
   };
 
   const wordCount = activeNote ? countWords(activeNote.content) : 0;

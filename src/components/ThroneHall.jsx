@@ -78,8 +78,8 @@ export function ThroneHall() {
       if (domainFilter && n.domainId !== domainFilter) return false;
       if (areaFilter && (n.area || '') !== areaFilter) return false;
       if (tagFilter) {
-        const hasTag = (n.tags || []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()) ||
-          (n.content || '').toLowerCase().includes(`#${tagFilter.toLowerCase()}`);
+        const hasTag = (n.tags || []).some((t) => String(t || '').toLowerCase() === tagFilter.toLowerCase()) ||
+          String(n.content || '').toLowerCase().includes(`#${tagFilter.toLowerCase()}`);
         if (!hasTag) return false;
       }
       return true;
@@ -531,7 +531,8 @@ export function ThroneHall() {
         // Node title label
         const shouldLabel = showLabels || isSelected || isHovered || isNeighbor || isBridgeNode || n.note.maturity === 'decree';
         if (shouldLabel && cam.zoom >= 0.45) {
-          const text = n.note.title.length > 26 ? `${n.note.title.slice(0, 25)}…` : n.note.title;
+          const rawTitle = String(n.note.title || 'Untitled');
+          const text = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
           ctx.font = `${isSelected || isHovered || isBridgeNode ? '600' : '400'} ${isSelected || isHovered ? 11.5 : 10.5}px Inter, sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';

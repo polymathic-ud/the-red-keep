@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { sanitizeTag } from '../engine/wikilinkParser';
 import { useVault } from '../state/VaultContext';
 import { WaxSealIcon } from './Icons';
 
@@ -30,11 +31,10 @@ export function QuickCapture() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const finalTitle = title.trim() || `Whisper ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-    const tagList = tags
-      .split(/[,\s]+/)
-      .map((t) => t.replace(/^#/, '').trim().toLowerCase())
-      .filter(Boolean);
+    const finalTitle = title.trim() || `Idea ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const tagList = Array.from(
+      new Set(tags.split(/[,\s]+/).map((t) => sanitizeTag(t)).filter(Boolean))
+    );
 
     const created = await createNote(
       {
@@ -52,7 +52,7 @@ export function QuickCapture() {
       woven = await autoWeaveNote(created.id, { ...autoWeaveCfg, silent: true });
     }
     if (!woven) {
-      showToast(`Sealed Whisper «${finalTitle}»`);
+      showToast(`Saved note «${finalTitle}»`);
     }
     setCaptureOpen(false);
   };
@@ -63,7 +63,7 @@ export function QuickCapture() {
         className="rk-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Seal a Whisper quick capture"
+        aria-label="Quick capture note"
         onMouseDown={(e) => e.stopPropagation()}
         onSubmit={handleSubmit}
       >
@@ -71,7 +71,7 @@ export function QuickCapture() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <WaxSealIcon size={18} />
             <span style={{ fontFamily: 'var(--font-display)', fontSize: 13.5, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-              Seal a Whisper
+              Quick Capture
             </span>
           </div>
           <button type="button" className="rk-btn-icon" onClick={() => setCaptureOpen(false)}>
@@ -85,19 +85,19 @@ export function QuickCapture() {
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Spark title or core claim…"
+            placeholder="Note title or core claim…"
             style={{ fontSize: 15, fontFamily: 'var(--font-display)', padding: '10px 12px' }}
           />
           <textarea
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={5}
-            placeholder="Capture the raw intuition, quote, or tension before it fades… you can weave [[links]] right here."
+            placeholder="Capture the raw intuition, quote, or tension before it fades… you can add [[links]] right here."
             style={{ fontSize: 13.5, lineHeight: 1.55 }}
           />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <select
-              aria-label="Room"
+              aria-label="Sector"
               value={domainId}
               onChange={(e) => { setDomainId(e.target.value); setArea(''); }}
             >
@@ -127,7 +127,7 @@ export function QuickCapture() {
         <div className="rk-modal-footer">
           <button type="button" className="rk-btn" onClick={() => setCaptureOpen(false)}>Cancel</button>
           <button type="submit" className="rk-btn rk-btn-primary">
-            <WaxSealIcon size={14} /> Save Whisper
+            <WaxSealIcon size={14} /> Save Note
           </button>
         </div>
       </form>

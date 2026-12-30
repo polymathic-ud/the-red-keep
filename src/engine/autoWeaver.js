@@ -73,16 +73,19 @@ function getSharedTerms(idA, idB, index, limit = 3) {
 }
 
 function classifyRelationType(srcNote, dstNote, sharedTerms, semScore) {
-  const srcText = `${srcNote.title} ${(srcNote.content || '').slice(0, 1200)}`;
-  const dstText = `${dstNote.title} ${(dstNote.content || '').slice(0, 1200)}`;
+  const srcTitle = String(srcNote?.title || '');
+  const dstTitle = String(dstNote?.title || '');
+  const srcText = `${srcTitle} ${(srcNote?.content || '').slice(0, 1200)}`;
+  const dstText = `${dstTitle} ${(dstNote?.content || '').slice(0, 1200)}`;
   const combined = `${srcText} ${dstText}`;
   const crossDomain = srcNote.domainId !== dstNote.domainId;
 
   // Check if source explicitly mentions target title near contrast/derivation cues
-  const mentionsDst = srcText.toLowerCase().includes(dstNote.title.toLowerCase().slice(0, Math.min(18, dstNote.title.length)));
+  const dstPrefix = dstTitle.toLowerCase().slice(0, Math.min(18, dstTitle.length));
+  const mentionsDst = dstPrefix.length > 0 && srcText.toLowerCase().includes(dstPrefix);
   if (mentionsDst) {
     const lower = srcText.toLowerCase();
-    const idx = lower.indexOf(dstNote.title.toLowerCase().slice(0, Math.min(18, dstNote.title.length)));
+    const idx = lower.indexOf(dstPrefix);
     const windowText = srcText.slice(Math.max(0, idx - 90), idx + 120);
     if (CONTRAST_WORDS.test(windowText)) return 'contradicts';
     if (DERIVE_WORDS.test(windowText)) return 'derives_from';
@@ -92,7 +95,7 @@ function classifyRelationType(srcNote, dstNote, sharedTerms, semScore) {
   }
 
   // Chronological protocol / treaty / series heuristic (e.g., Geneva Convention I/II/III/IV/Protocol)
-  if (/protocol|amendment|part\s+\d|volume\s+\d|chapter\s+\d/i.test(srcNote.title) && semScore > 0.2) {
+  if (/protocol|amendment|part\s+\d|volume\s+\d|chapter\s+\d/i.test(srcTitle) && semScore > 0.2) {
     return 'derives_from';
   }
 
@@ -134,7 +137,8 @@ export function computeAutoEdgesForNote(targetNote, notes, index, existingEdges 
     existingPairs.add(pairKey(e.sourceId, e.targetId));
   }
 
-  const targetTags = new Set((targetNote.tags || []).map((t) => t.toLowerCase()));
+  const targetTitle = String(targetNote.title || '');
+  const targetTags = new Set((targetNote.tags || []).map((t) => String(t || '').toLowerCase()).filter(Boolean));
   const candidates = [];
 
   for (const other of notes) {
@@ -142,7 +146,8 @@ export function computeAutoEdgesForNote(targetNote, notes, index, existingEdges 
     if (existingPairs.has(pairKey(targetNote.id, other.id))) continue;
 
     const sem = cosineSimilarity(targetNote.id, other.id, index);
-    const otherTags = new Set((other.tags || []).map((t) => t.toLowerCase()));
+    const otherTitle = String(other.title || '');
+    const otherTags = new Set((other.tags || []).map((t) => String(t || '').toLowerCase()).filter(Boolean));
     const sharedTagList = [];
     for (const t of targetTags) {
       if (otherTags.has(t) && t !== 'pdf' && t !== 'source' && t !== 'whisper' && t !== 'scroll') {
@@ -154,8 +159,8 @@ export function computeAutoEdgesForNote(targetNote, notes, index, existingEdges 
       : 0;
 
     // Bonus for explicit title mention in either direction
-    const aMentionsB = other.title.length >= 5 && (targetNote.content || '').toLowerCase().includes(other.title.toLowerCase());
-    const bMentionsA = targetNote.title.length >= 5 && (other.content || '').toLowerCase().includes(targetNote.title.toLowerCase());
+    const aMentionsB = otherTitle.length >= 5 && (targetNote.content || '').toLowerCase().includes(otherTitle.toLowerCase());
+    const bMentionsA = targetTitle.length >= 5 && (other.content || '').toLowerCase().includes(targetTitle.toLowerCase());
     const mentionBonus = aMentionsB || bMentionsA ? 0.28 : 0;
 
     const score = sem * 0.72 + tagScore * 0.28 + mentionBonus;

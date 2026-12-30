@@ -56,7 +56,7 @@ export function AttachmentViewerModal({ attachment, onClose }) {
                 {attachment.name}
               </div>
               <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                {attachment.kind.toUpperCase()} · {formatFileSize(attachment.size)} · Stored locally offline
+                {String(attachment.kind || 'file').toUpperCase()} · {formatFileSize(attachment.size)} · Stored locally offline
               </div>
             </div>
           </div>
@@ -117,7 +117,7 @@ export function AttachmentViewerModal({ attachment, onClose }) {
             <div className="rk-empty">
               <FileText size={32} style={{ color: 'var(--bronze)' }} />
               <div style={{ fontSize: 13, color: 'var(--text-primary)' }}>
-                Inline preview isn&apos;t available for <code>.{attachment.name.split('.').pop()}</code> files.
+                Inline preview isn&apos;t available for <code>.{String(attachment.name || 'file').split('.').pop()}</code> files.
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 Its extracted text (if supported) is already inside the Scroll. Click <strong>Download</strong> to open the original file.

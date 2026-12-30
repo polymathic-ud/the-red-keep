@@ -183,7 +183,7 @@ export function ArchiveForge() {
     for (const n of notes) totalWords += countWords(n.content);
     const avgLinks = notes.length ? (vaultIndex.edges.length / notes.length).toFixed(1) : '0.0';
     return { totalWords, avgLinks, lastBackup: getLastBackupAt() };
-  }, [notes, vaultIndex.edges.length]);
+  }, [notes, vaultIndex]);
 
   const ledgerRows = useMemo(() => {
     const q = ledgerQuery.trim().toLowerCase();
@@ -194,10 +194,10 @@ export function ArchiveForge() {
         if (ledgerMaturity !== 'all' && n.maturity !== ledgerMaturity) return false;
         if (q) {
           return (
-            n.title.toLowerCase().includes(q) ||
-            (n.area || '').toLowerCase().includes(q) ||
-            (n.tags || []).some((t) => t.toLowerCase().includes(q)) ||
-            (n.source || '').toLowerCase().includes(q)
+            String(n.title || '').toLowerCase().includes(q) ||
+            String(n.area || '').toLowerCase().includes(q) ||
+            (n.tags || []).some((t) => String(t || '').toLowerCase().includes(q)) ||
+            String(n.source || '').toLowerCase().includes(q)
           );
         }
         return true;
@@ -207,14 +207,16 @@ export function ArchiveForge() {
 
   const byStage = useMemo(() => {
     const map = Object.fromEntries(MATURITY_STAGES.map((m) => [m.id, []]));
+    const fallbackKey = MATURITY_STAGES[0]?.id || 'whisper';
     for (const n of notes) {
-      (map[n.maturity] || map.whisper).push(n);
+      const bucket = map[n.maturity] || (map[fallbackKey] ||= []);
+      bucket.push(n);
     }
     for (const key of Object.keys(map)) {
       map[key].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     }
     return map;
-  }, [notes]);
+  }, [notes, MATURITY_STAGES]);
 
   // Spaced synthesis queue: older Whispers & Scrolls with lowest degree or stalest update
   const reviewQueue = useMemo(() => {
@@ -598,12 +600,12 @@ export function ArchiveForge() {
                           className="rk-btn"
                           style={{ padding: '4px 8px', fontSize: 11 }}
                           onClick={() => createCouncilSession({
-                            title: `Moot: ${n.title.slice(0, 32)}`,
-                            question: `Apply and distinguish "${n.title}" (${n.source})`,
+                            title: `Moot: ${String(n.title || 'Untitled').slice(0, 32)}`,
+                            question: `Apply and distinguish "${n.title || 'Untitled'}" (${n.source})`,
                             mode: 'moot',
                             mootFormat: cat === 'case' || cat === 'statute' ? 'mootcourt' : 'debate',
                             focusNoteIds: [n.id],
-                            moot: { proposition: `**Primary Authority:** [[${n.title}]] — *${n.source}*` },
+                            moot: { proposition: `**Primary Authority:** [[${n.title || 'Untitled'}]] — *${n.source}*` },
                           })}
                         >
                           Prep in Moot
@@ -651,7 +653,7 @@ export function ArchiveForge() {
                 onChange={(e) => { setLedgerDomain(e.target.value); setLedgerArea('all'); }}
                 style={{ fontSize: 12, padding: '6px 8px' }}
               >
-                <option value="all">All Rooms</option>
+                <option value="all">All Sectors</option>
                 {domains.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
               <select
@@ -672,8 +674,8 @@ export function ArchiveForge() {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontSize: 10.5, letterSpacing: '0.09em', textTransform: 'uppercase', borderBottom: '1px solid var(--border-subtle)' }}>
-                    <th style={{ padding: '8px 6px' }}>Scroll</th>
-                    <th style={{ padding: '8px 6px' }}>Room</th>
+                    <th style={{ padding: '8px 6px' }}>Note</th>
+                    <th style={{ padding: '8px 6px' }}>Sector</th>
                     <th style={{ padding: '8px 6px' }}>Area</th>
                     <th style={{ padding: '8px 6px' }}>Stage</th>
                     <th style={{ padding: '8px 6px' }}>Tags</th>
@@ -897,7 +899,7 @@ export function ArchiveForge() {
                         style={{ padding: '3px 8px', fontSize: 11 }}
                         onClick={() => openOrForgeByTitle(bl.targetTitle)}
                       >
-                        <Plus size={11} /> Forge Scroll
+                        <Plus size={11} /> Create Note
                       </button>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
@@ -939,8 +941,8 @@ export function ArchiveForge() {
                           style={{ fontSize: 10 }}
                           onClick={() =>
                             createCouncilSession({
-                              title: `Resolve: ${a.title.slice(0, 20)} vs ${b.title.slice(0, 20)}`,
-                              question: `How can we reconcile or sharpen the tension between "${a.title}" and "${b.title}"?`,
+                              title: `Resolve: ${String(a.title || 'Note').slice(0, 20)} vs ${String(b.title || 'Note').slice(0, 20)}`,
+                              question: `How can we reconcile or sharpen the tension between "${a.title || 'Note'}" and "${b.title || 'Note'}"?`,
                               focusNoteIds: [a.id, b.id],
                             })
                           }

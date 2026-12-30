@@ -195,7 +195,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
     const endpoint = config.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
     const headers = { 'Content-Type': 'application/json' };
     if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-    if (endpoint.includes('openrouter.ai')) {
+    if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
       headers['HTTP-Referer'] = window.location.origin;
       headers['X-Title'] = 'The Red Keep';
     }
