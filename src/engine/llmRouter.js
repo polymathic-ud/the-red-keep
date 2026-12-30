@@ -1,14 +1,14 @@
 /**
- * Ultra-Fast LLM Router for The Red Keep.
+ * Ultra-Fast LLM Router with Automatic Free-Tier Fallback Rotation.
  * Supports FREE API-key providers (zero Mac install!) AND optimized Local Ollama:
- *  - Groq Free Tier (sub-second LPU, no credit card, openai/gpt-oss-20b)
- *  - Google Gemini Free Tier
- *  - OpenRouter (:free open models)
+ *  - Groq Free Tier (sub-second LPU, openai/gpt-oss-20b → 120b → qwen3.8-27b)
+ *  - Google Gemini Free Tier (gemini-3.5-flash-lite → gemini-3.8-flash)
+ *  - OpenRouter (:free router: openrouter/free)
  *  - Local Ollama (keep_alive: "30m", format: "json", num_ctx: 1536, temperature: 0)
  *  - Ollama Cloud (Pay-as-you-go API key)
  *
- * Includes persistent hash caching, strict 8s AbortController timeout,
- * tiny compact JSON payloads, and silent fallback to Unified Local Engine v2.
+ * Includes persistent hash caching, HTTP-status cooldown tracking (429/402/404/401),
+ * strict AbortController timeouts, and silent fallback to Unified Local Engine v2.
  */
 
 export const AI_PRESETS = [
@@ -18,26 +18,29 @@ export const AI_PRESETS = [
     provider: 'openai_compat',
     endpoint: 'https://api.groq.com/openai/v1/chat/completions',
     model: 'openai/gpt-oss-20b',
+    fallbackModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
     keyHint: 'gsk_… (free at console.groq.com — no card)',
-    note: 'Fastest free cloud API (~300–600 ms). No local install needed.',
+    note: 'Fastest free cloud API (~300–600 ms). Rotates across 3 free Groq models (100 req/day each).',
   },
   {
     id: 'gemini',
     label: 'Gemini (Free API)',
     provider: 'gemini',
     endpoint: '',
-    model: 'gemini-2.0-flash',
-    keyHint: 'AIza… (free at aistudio.google.com)',
-    note: 'Generous free tier & great legal/debate nuance. No local install.',
+    model: 'gemini-3.5-flash-lite',
+    fallbackModels: ['gemini-3.8-flash'],
+    keyHint: 'AIza… (free at aistudio.google.com — no card)',
+    note: 'Free tier on Google AI Studio (no card required). Note: free tier may use prompts to improve Google products.',
   },
   {
     id: 'openrouter',
     label: 'OpenRouter (:free)',
     provider: 'openai_compat',
     endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    model: 'openrouter/free',
+    fallbackModels: [],
     keyHint: 'sk-or-… (free models at openrouter.ai)',
-    note: 'Zero-cost gateway to rotating :free open models.',
+    note: 'Auto-routes to an active :free model (50 req/day free, or 1,000/day after a one-time $10 top-up).',
   },
   {
     id: 'ollama_local',
@@ -45,6 +48,7 @@ export const AI_PRESETS = [
     provider: 'ollama',
     endpoint: 'http://localhost:11434/v1/chat/completions',
     model: 'qwen2.5:3b',
+    fallbackModels: [],
     keyHint: '',
     note: 'Unlimited $0 offline on your Mac (uses keep_alive + compact ctx for max speed).',
   },
@@ -54,12 +58,30 @@ export const AI_PRESETS = [
     provider: 'openai_compat',
     endpoint: 'https://ollama.com/v1/chat/completions',
     model: 'qwen3:8b',
+    fallbackModels: [],
     keyHint: 'Ollama Cloud API key (ollama.com/settings/keys)',
     note: 'No local install; requires Ollama Cloud credits.',
   },
 ];
 
+export const ROTATION_SLOTS = [
+  { id: 'groq', label: 'Groq Free', provider: 'openai_compat', endpoint: 'https://api.groq.com/openai/v1/chat/completions', defaultModel: 'openai/gpt-oss-20b', keyHint: 'gsk_…' },
+  { id: 'gemini', label: 'Gemini Free', provider: 'gemini', endpoint: '', defaultModel: 'gemini-3.5-flash-lite', keyHint: 'AIza…' },
+  { id: 'openrouter', label: 'OpenRouter (:free)', provider: 'openai_compat', endpoint: 'https://openrouter.ai/api/v1/chat/completions', defaultModel: 'openrouter/free', keyHint: 'sk-or-…' },
+  { id: 'ollama_local', label: 'Local Ollama', provider: 'ollama', endpoint: 'http://localhost:11434/v1/chat/completions', defaultModel: 'qwen2.5:3b', keyHint: '' },
+];
+
+export function defaultRotationPool() {
+  return {
+    groq: { enabled: true, apiKey: '', model: 'openai/gpt-oss-20b' },
+    gemini: { enabled: true, apiKey: '', model: 'gemini-3.5-flash-lite' },
+    openrouter: { enabled: true, apiKey: '', model: 'openrouter/free' },
+    ollama_local: { enabled: false, endpoint: 'http://localhost:11434/v1/chat/completions', model: 'qwen2.5:3b' },
+  };
+}
+
 const CACHE_KEY = 'rk_llm_cls_cache';
+const COOLDOWN_KEY = 'rk_llm_cooldowns';
 const MAX_CACHE = 250;
 
 function fnv1a(str) {
@@ -71,9 +93,9 @@ function fnv1a(str) {
   return (h >>> 0).toString(36);
 }
 
-function readCache() {
+function readJsonStorage(key) {
   try {
-    return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}') || {};
+    return JSON.parse(localStorage.getItem(key) || '{}') || {};
   } catch {
     return {};
   }
@@ -94,14 +116,214 @@ function writeCache(cache) {
   }
 }
 
-export function isAIConfigured(cfg) {
+export function getCooldownMap() {
+  const raw = readJsonStorage(COOLDOWN_KEY);
+  const now = Date.now();
+  const active = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v && Number(v.until) > now) active[k] = v;
+  }
+  return active;
+}
+
+function setCooldown(candidateId, status, message = '') {
+  const now = Date.now();
+  let durationMs = 60 * 1000; // transient / timeout / 5xx -> 1 min
+  if (status === 429) durationMs = 15 * 60 * 1000; // rate limit / daily quota -> 15 min
+  else if (status === 402 || status === 404) durationMs = 6 * 60 * 60 * 1000; // billing/retired model -> 6 hr
+  else if (status === 401 || status === 403) durationMs = 10 * 60 * 1000; // auth error -> 10 min
+
+  const map = getCooldownMap();
+  map[candidateId] = {
+    until: now + durationMs,
+    status: status || 0,
+    reason: String(message || '').slice(0, 80),
+  };
+  try {
+    localStorage.setItem(COOLDOWN_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearCooldown(candidateId) {
+  const map = getCooldownMap();
+  delete map[candidateId];
+  try {
+    localStorage.setItem(COOLDOWN_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAllCooldowns() {
+  try {
+    localStorage.removeItem(COOLDOWN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function formatCooldownRemaining(entry) {
+  if (!entry || !entry.until) return '';
+  const ms = Math.max(0, Number(entry.until) - Date.now());
+  if (ms === 0) return '';
+  const mins = Math.ceil(ms / 60000);
+  if (mins >= 60) return `${Math.round(mins / 60)}h`;
+  return `${mins}m`;
+}
+
+function isSingleConfigReady(cfg) {
   if (!cfg) return false;
   if (cfg.provider === 'ollama') return Boolean((cfg.endpoint || 'http://localhost:11434').trim());
   return Boolean(cfg.apiKey && String(cfg.apiKey).trim().length >= 8);
 }
 
+function inferSlotId(cfg) {
+  if (!cfg) return 'custom';
+  if (cfg.provider === 'gemini') return 'gemini';
+  if (cfg.provider === 'ollama' || /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(cfg.endpoint || '')) return 'ollama_local';
+  const ep = String(cfg.endpoint || '').toLowerCase();
+  if (ep.includes('api.groq.com')) return 'groq';
+  if (ep.includes('openrouter.ai')) return 'openrouter';
+  if (ep.includes('ollama.com')) return 'ollama_cloud';
+  return 'custom';
+}
+
+function candidateIdOf(c) {
+  return `${c.slotId || inferSlotId(c)}:${c.model || 'default'}:${fnv1a(String(c.apiKey || c.endpoint || ''))}`;
+}
+
+function expandWithModelFallbacks(baseCandidate) {
+  const preset = AI_PRESETS.find((p) => p.id === baseCandidate.slotId);
+  const models = [baseCandidate.model, ...(preset?.fallbackModels || [])]
+    .map((m) => String(m || '').trim())
+    .filter(Boolean);
+  const uniqueModels = Array.from(new Set(models));
+  return uniqueModels.map((m) => ({
+    ...baseCandidate,
+    model: m,
+    id: candidateIdOf({ ...baseCandidate, model: m }),
+  }));
+}
+
+/**
+ * Builds the ordered fallback chain: Primary (+ model fallbacks) → enabled pool slots (+ model fallbacks).
+ * Deduplicates identical provider/endpoint/model/key tuples automatically.
+ */
+export function buildRotationCandidates(cfg) {
+  if (!cfg) return [];
+  const raw = [];
+
+  if (isSingleConfigReady(cfg)) {
+    const primarySlot = inferSlotId(cfg);
+    const primaryBase = {
+      slotId: primarySlot,
+      label: AI_PRESETS.find((p) => p.id === primarySlot)?.label || primarySlot,
+      provider: cfg.provider,
+      endpoint: cfg.endpoint || '',
+      model: cfg.model || (cfg.provider === 'gemini' ? 'gemini-3.5-flash-lite' : cfg.provider === 'ollama' ? 'qwen2.5:3b' : 'openai/gpt-oss-20b'),
+      apiKey: String(cfg.apiKey || '').trim(),
+    };
+    if (cfg.rotationEnabled !== false) {
+      raw.push(...expandWithModelFallbacks(primaryBase));
+    } else {
+      raw.push({ ...primaryBase, id: candidateIdOf(primaryBase) });
+      return raw;
+    }
+  }
+
+  if (cfg.rotationEnabled !== false && cfg.pool && typeof cfg.pool === 'object') {
+    for (const slot of ROTATION_SLOTS) {
+      const entry = cfg.pool[slot.id];
+      if (!entry || entry.enabled === false) continue;
+      const candidate = {
+        slotId: slot.id,
+        label: slot.label,
+        provider: slot.provider,
+        endpoint: entry.endpoint || slot.endpoint || '',
+        model: String(entry.model || slot.defaultModel).trim(),
+        apiKey: String(entry.apiKey || '').trim(),
+      };
+      if (!isSingleConfigReady(candidate)) continue;
+      raw.push(...expandWithModelFallbacks(candidate));
+    }
+  }
+
+  const seen = new Set();
+  const deduped = [];
+  for (const c of raw) {
+    if (seen.has(c.id)) continue;
+    seen.add(c.id);
+    deduped.push(c);
+  }
+  return deduped;
+}
+
+export function isAIConfigured(cfg) {
+  return buildRotationCandidates(cfg).length > 0;
+}
+
 export function shouldUseAIForSorting(cfg) {
   return Boolean(isAIConfigured(cfg) && cfg.autoSortEnabled !== false);
+}
+
+/**
+ * Returns live per-candidate status for Settings → AI Bridge UI.
+ */
+export function getRotationStatus(cfg) {
+  const cooldowns = getCooldownMap();
+  const candidates = buildRotationCandidates(cfg);
+  return candidates.map((c) => {
+    const cd = cooldowns[c.id] || null;
+    return {
+      ...c,
+      coolingDown: Boolean(cd),
+      cooldown: cd,
+      remainingText: cd ? formatCooldownRemaining(cd) : '',
+    };
+  });
+}
+
+function parseStatusCode(err) {
+  if (err && typeof err.status === 'number') return err.status;
+  const m = String(err?.message || '').match(/\b(400|401|402|403|404|408|429|500|502|503|504)\b/);
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Executes an async LLM request across the rotation chain, skipping cooling-down
+ * entries and recording cooldowns automatically on HTTP 429/402/404/401/timeout.
+ */
+export async function callWithRotation(config, requestFn, opts = {}) {
+  const candidates = buildRotationCandidates(config);
+  if (!candidates.length) {
+    throw new Error('No AI provider configured. Open Settings → AI Bridge to add a free key or choose Local Ollama.');
+  }
+
+  const cooldowns = opts.ignoreCooldown ? {} : getCooldownMap();
+  const ready = candidates.filter((c) => !cooldowns[c.id]);
+  const order = ready.length > 0 ? ready : candidates; // If all cooling down, probe once in order
+
+  let lastErr = null;
+  let attempts = 0;
+
+  for (const candidate of order) {
+    attempts += 1;
+    try {
+      const value = await requestFn(candidate);
+      if (cooldowns[candidate.id]) clearCooldown(candidate.id);
+      return { value, candidate, attempts };
+    } catch (err) {
+      lastErr = err;
+      const status = parseStatusCode(err);
+      setCooldown(candidate.id, status, err?.message || 'error');
+      // If user explicitly disabled rotation, stop immediately
+      if (config?.rotationEnabled === false) break;
+    }
+  }
+
+  throw lastErr || new Error('All configured AI providers failed or hit rate limits.');
 }
 
 function extractJsonObject(text) {
@@ -123,9 +345,15 @@ function extractJsonObject(text) {
   }
 }
 
+function makeHttpError(prefix, status) {
+  const err = new Error(`${prefix} HTTP ${status}`);
+  err.status = status;
+  return err;
+}
+
 /**
- * Fires a minimal, ultra-fast JSON-mode completion request to whichever provider
- * the user configured (Groq / Gemini / OpenRouter / Local Ollama / Ollama Cloud).
+ * Fires a minimal, ultra-fast JSON-mode completion request to a single candidate
+ * (Groq / Gemini / OpenRouter / Local Ollama / Ollama Cloud).
  */
 async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180, timeoutMs = 8000 }) {
   const controller = new AbortController();
@@ -134,7 +362,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
 
   try {
     if (config.provider === 'gemini') {
-      const model = config.model || 'gemini-2.0-flash';
+      const model = config.model || 'gemini-3.5-flash-lite';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
@@ -150,7 +378,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
           },
         }),
       });
-      if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
+      if (!res.ok) throw makeHttpError('Gemini', res.status);
       const data = await res.json();
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       return { parsed: extractJsonObject(text), latencyMs: Math.round(performance.now() - t0) };
@@ -183,7 +411,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
           ],
         }),
       });
-      if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+      if (!res.ok) throw makeHttpError('Ollama', res.status);
       const data = await res.json();
       return {
         parsed: extractJsonObject(data?.message?.content || ''),
@@ -233,7 +461,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
       });
     }
 
-    if (!res.ok) throw new Error(`AI API HTTP ${res.status}`);
+    if (!res.ok) throw makeHttpError('AI API', res.status);
     const data = await res.json();
     const text = data?.choices?.[0]?.message?.content || '';
     return { parsed: extractJsonObject(text), latencyMs: Math.round(performance.now() - t0) };
@@ -244,7 +472,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
 
 /**
  * Classifies a note into the best Sector (+ optional new Sector profile & clean tags)
- * using the configured fast LLM. Returns null cleanly on timeout/error/offline.
+ * using the configured fast LLM rotation pool. Returns null cleanly on timeout/error/offline.
  */
 export async function classifyWithLLM(doc, domains, existingTags = [], config, allowNewTags = true) {
   if (!shouldUseAIForSorting(config) || !domains?.length) return null;
@@ -266,7 +494,7 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
     ant: allowNewTags,
   }));
 
-  const cache = readCache();
+  const cache = readJsonStorage(CACHE_KEY);
   if (cache[cacheSig]) return { ...cache[cacheSig], fromCache: true };
 
   const systemPrompt =
@@ -289,13 +517,16 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
   });
 
   try {
-    const { parsed, latencyMs } = await callFastJSON({
+    const { value: { parsed, latencyMs }, candidate } = await callWithRotation(
       config,
-      systemPrompt,
-      userPrompt,
-      maxTokens: 200,
-      timeoutMs: 8500,
-    });
+      (cand) => callFastJSON({
+        config: cand,
+        systemPrompt,
+        userPrompt,
+        maxTokens: 200,
+        timeoutMs: 8500,
+      })
+    );
     if (!parsed || typeof parsed !== 'object') return null;
 
     const validIds = new Set(domains.map((d) => d.id));
@@ -320,6 +551,8 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
         ? parsed.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean).slice(0, 3)
         : [],
       latencyMs,
+      modelUsed: candidate.model,
+      providerUsed: candidate.label,
       fromLLM: true,
     };
 
@@ -333,7 +566,7 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
 
 /**
  * Generates a crisp Subtitle, Description, and Signal Keywords for a Sector
- * inferred straight from its title (plus optional sample context).
+ * inferred straight from its title (plus optional sample context), with rotation.
  */
 export async function generateSectorProfileWithLLM(title, sampleContext = '', config) {
   if (!isAIConfigured(config) || !title?.trim()) return null;
@@ -344,13 +577,16 @@ export async function generateSectorProfileWithLLM(title, sampleContext = '', co
   const userPrompt = JSON.stringify({ title: title.trim(), sample: String(sampleContext || '').slice(0, 500) });
 
   try {
-    const { parsed, latencyMs } = await callFastJSON({
+    const { value: { parsed, latencyMs }, candidate } = await callWithRotation(
       config,
-      systemPrompt,
-      userPrompt,
-      maxTokens: 160,
-      timeoutMs: 7000,
-    });
+      (cand) => callFastJSON({
+        config: cand,
+        systemPrompt,
+        userPrompt,
+        maxTokens: 160,
+        timeoutMs: 7000,
+      })
+    );
     if (!parsed || typeof parsed !== 'object') return null;
     return {
       subtitle: String(parsed.subtitle || '').trim(),
@@ -359,6 +595,7 @@ export async function generateSectorProfileWithLLM(title, sampleContext = '', co
         ? parsed.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean).slice(0, 14)
         : [],
       latencyMs,
+      modelUsed: candidate.model,
       fromLLM: true,
     };
   } catch {
@@ -370,7 +607,7 @@ export async function generateSectorProfileWithLLM(title, sampleContext = '', co
  * Fast ping test for Settings → AI Bridge showing exact round-trip latency in ms.
  */
 export async function testAIConnection(config) {
-  if (!isAIConfigured(config)) {
+  if (!isSingleConfigReady(config)) {
     return { ok: false, latencyMs: 0, error: 'Add an API key first (or choose Local Ollama).' };
   }
   try {
@@ -389,4 +626,42 @@ export async function testAIConnection(config) {
       error: err?.name === 'AbortError' ? 'Timed out (8s)' : (err?.message || 'Connection failed'),
     };
   }
+}
+
+/**
+ * Tests every configured entry in the rotation pool concurrently and updates cooldowns.
+ */
+export async function testAllProviders(config) {
+  const candidates = buildRotationCandidates(config);
+  if (!candidates.length) return [];
+  return Promise.all(
+    candidates.map(async (c) => {
+      try {
+        const { parsed, latencyMs } = await callFastJSON({
+          config: c,
+          systemPrompt: 'Return ONLY {"ok":true}',
+          userPrompt: 'ping',
+          maxTokens: 120,
+          timeoutMs: 8000,
+        });
+        if (parsed) {
+          clearCooldown(c.id);
+          return { id: c.id, slotId: c.slotId, label: c.label, model: c.model, ok: true, latencyMs, error: '' };
+        }
+        return { id: c.id, slotId: c.slotId, label: c.label, model: c.model, ok: false, latencyMs, error: 'Invalid JSON' };
+      } catch (err) {
+        const status = parseStatusCode(err);
+        setCooldown(c.id, status, err?.message || 'error');
+        return {
+          id: c.id,
+          slotId: c.slotId,
+          label: c.label,
+          model: c.model,
+          ok: false,
+          latencyMs: 0,
+          error: err?.name === 'AbortError' ? 'Timed out (8s)' : (err?.message || 'Failed'),
+        };
+      }
+    })
+  );
 }

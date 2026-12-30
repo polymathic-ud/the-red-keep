@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { formatRelativeTime } from '../db/schema';
 import { loadAIConfig } from '../engine/councilEngine';
-import { isAIConfigured } from '../engine/llmRouter';
+import { buildRotationCandidates, isAIConfigured } from '../engine/llmRouter';
 import { MarkdownView } from '../engine/markdown';
 import { askOracle } from '../engine/oracleEngine';
 import { useVault } from '../state/VaultContext';
@@ -55,6 +55,7 @@ export function OracleChat() {
   const bottomRef = useRef(null);
 
   const aiConfig = loadAIConfig();
+  const aiCandidates = buildRotationCandidates(aiConfig);
   const aiEnabled = isAIConfigured(aiConfig);
   const domainMap = useMemo(() => new Map(domains.map((d) => [d.id, d])), [domains]);
 
@@ -216,7 +217,13 @@ export function OracleChat() {
             }}
             onClick={() => openSettings('ai')}
           >
-            <span>{aiEnabled ? `Live AI · ${aiConfig.model || aiConfig.provider}` : 'Local Offline Search'}</span>
+            <span>
+              {aiEnabled
+                ? aiCandidates.length > 1
+                  ? `Live AI · ${aiCandidates.length} rotating`
+                  : `Live AI · ${aiCandidates[0]?.model || aiConfig.model || aiConfig.provider}`
+                : 'Local Offline Search'}
+            </span>
             <Sparkles size={11} />
           </button>
         </div>

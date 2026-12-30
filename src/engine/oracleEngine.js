@@ -308,110 +308,125 @@ Be incisive, structured, analytical, and honest whenever the vault lacks evidenc
 
   const augmentedUserMsg = `Question: ${query}\n\n--- RETRIEVED REPOSITORY PASSAGES ---\n${contextText || '(No matching passages found)'}\n\n--- GRAPH RELATIONSHIPS ---\n${edgeText || '(None)'}`;
 
-  if (cfg.provider === 'gemini') {
-    const model = cfg.model || 'gemini-2.0-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-    const contents = [
-      ...recentTurns.map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.content }] })),
-      { role: 'user', parts: [{ text: augmentedUserMsg }] },
-    ];
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        generationConfig: { temperature: 0.45, maxOutputTokens: 900 },
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 160)}`);
-    const data = await res.json();
-    return {
-      text: data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Empty response from Gemini.',
-      mode: 'ai',
-      model,
-      citations: retrieval.passages,
-      relatedEdges: retrieval.relatedEdges,
-    };
-  }
+  const invokeCandidate = async (cand) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 18000);
+    try {
+      if (cand.provider === 'gemini') {
+        const model = cand.model || 'gemini-3.5-flash-lite';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cand.apiKey)}`;
+        const contents = [
+          ...recentTurns.map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.content }] })),
+          { role: 'user', parts: [{ text: augmentedUserMsg }] },
+        ];
+        const res = await fetch(url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: { temperature: 0.45, maxOutputTokens: 900 },
+          }),
+        });
+        if (!res.ok) {
+          const err = new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 160)}`);
+          err.status = res.status;
+          throw err;
+        }
+        const data = await res.json();
+        return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Empty response from Gemini.';
+      }
 
-  const isLocalOllama =
-    cfg.provider === 'ollama' ||
-    /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(cfg.endpoint || '');
+      const isLocalOllama =
+        cand.provider === 'ollama' ||
+        /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(cand.endpoint || '');
 
-  if (isLocalOllama) {
-    const base = (cfg.endpoint || 'http://localhost:11434')
-      .replace(/\/v1\/chat\/completions\/?$/i, '')
-      .replace(/\/api\/chat\/?$/i, '')
-      .replace(/\/+$/, '');
-    const res = await fetch(`${base}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: cfg.model || 'qwen2.5:3b',
-        stream: false,
-        keep_alive: '30m',
-        options: { temperature: 0.4, num_predict: 900, num_ctx: 4096 },
+      if (isLocalOllama) {
+        const base = (cand.endpoint || 'http://localhost:11434')
+          .replace(/\/v1\/chat\/completions\/?$/i, '')
+          .replace(/\/api\/chat\/?$/i, '')
+          .replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: cand.model || 'qwen2.5:3b',
+            stream: false,
+            keep_alive: '30m',
+            options: { temperature: 0.4, num_predict: 900, num_ctx: 4096 },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...recentTurns,
+              { role: 'user', content: augmentedUserMsg },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          const err = new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 160)}`);
+          err.status = res.status;
+          throw err;
+        }
+        const data = await res.json();
+        return data?.message?.content?.trim() || 'Empty response from Ollama.';
+      }
+
+      const endpoint = cand.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
+      const model = cand.model || 'openai/gpt-oss-20b';
+      const headers = { 'Content-Type': 'application/json' };
+      if (cand.apiKey) headers.Authorization = `Bearer ${cand.apiKey}`;
+      if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
+        headers['HTTP-Referer'] = window.location.origin;
+        headers['X-Title'] = 'The Red Keep';
+      }
+      const payload = {
+        model,
+        temperature: 0.45,
+        max_tokens: 900,
         messages: [
           { role: 'system', content: systemPrompt },
           ...recentTurns,
           { role: 'user', content: augmentedUserMsg },
         ],
-      }),
-    });
-    if (!res.ok) throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 160)}`);
-    const data = await res.json();
-    return {
-      text: data?.message?.content?.trim() || 'Empty response from Ollama.',
-      mode: 'ai',
-      model: cfg.model || 'qwen2.5:3b',
-      citations: retrieval.passages,
-      relatedEdges: retrieval.relatedEdges,
-    };
-  }
+      };
+      if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(model)) {
+        payload.reasoning_effort = 'low';
+        payload.max_tokens = 1200;
+      }
 
-  const endpoint = cfg.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
-  const model = cfg.model || 'openai/gpt-oss-20b';
-  const headers = { 'Content-Type': 'application/json' };
-  if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
-  if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
-    headers['HTTP-Referer'] = window.location.origin;
-    headers['X-Title'] = 'The Red Keep';
-  }
-  const payload = {
-    model,
-    temperature: 0.45,
-    max_tokens: 900,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      ...recentTurns,
-      { role: 'user', content: augmentedUserMsg },
-    ],
+      let res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 400 && payload.reasoning_effort) {
+        delete payload.reasoning_effort;
+        res = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers,
+          body: JSON.stringify(payload),
+        });
+      }
+      if (!res.ok) {
+        const err = new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 160)}`);
+        err.status = res.status;
+        throw err;
+      }
+      const data = await res.json();
+      return data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.';
+    } finally {
+      clearTimeout(timer);
+    }
   };
-  if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(model)) {
-    payload.reasoning_effort = 'low';
-    payload.max_tokens = 1200;
-  }
 
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (res.status === 400 && payload.reasoning_effort) {
-    delete payload.reasoning_effort;
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-  }
-  if (!res.ok) throw new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 160)}`);
-  const data = await res.json();
+  const { value: text, candidate } = await callWithRotation(cfg, invokeCandidate);
   return {
-    text: data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.',
+    text,
     mode: 'ai',
-    model,
+    model: candidate.model,
     citations: retrieval.passages,
     relatedEdges: retrieval.relatedEdges,
   };

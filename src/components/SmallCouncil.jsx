@@ -516,6 +516,7 @@ export function SmallCouncil() {
     }
     setAiBusySeat(seat.id);
     try {
+      let usedModel = '';
       const promptText = seatPrompts[seat.id]?.prompt || seat.prompts?.[0] || 'Analyze this carefully.';
       const answer = await invokeCouncilAI({
         config: cfg,
@@ -523,10 +524,11 @@ export function SmallCouncil() {
         session: activeSession,
         focusNotes,
         promptText,
+        onProviderUsed: (cand) => { usedModel = cand.model; },
       });
       const existing = activeSession.entries?.[seat.id] || '';
       updateEntry(seat.id, existing ? `${existing}\n\n${answer}` : answer);
-      showToast(`${seat.title} responded`);
+      showToast(`${seat.title} responded${usedModel ? ` (${usedModel})` : ''}`);
     } catch (err) {
       showToast(err?.message || 'AI request failed', 'warn');
     } finally {

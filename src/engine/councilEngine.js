@@ -1,6 +1,6 @@
 import { COUNCIL_SEATS as DEFAULT_COUNCIL_SEATS } from '../db/schema';
 import { cosineSimilarity, extractKeywords, findRelatedNotes } from './cognitive';
-import { isAIConfigured } from './llmRouter';
+import { callWithRotation, defaultRotationPool, isAIConfigured } from './llmRouter';
 
 /**
  * Generates deeply vault-aware Small Council prompts by colliding the session's
@@ -116,16 +116,34 @@ export function compileLocalSynthesis(session, focusNotes, councilSeats = DEFAUL
  * local Ollama native /api/chat, and Google Gemini REST API.
  */
 export function loadAIConfig() {
+  const basePool = defaultRotationPool();
   const fallback = {
     provider: 'openai_compat',
     endpoint: 'https://api.groq.com/openai/v1/chat/completions',
     model: 'openai/gpt-oss-20b',
     apiKey: '',
     autoSortEnabled: true,
+    rotationEnabled: true,
+    pool: basePool,
   };
   try {
     const raw = localStorage.getItem('rk_ai_config');
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    const mergedPool = { ...basePool };
+    if (parsed?.pool && typeof parsed.pool === 'object') {
+      for (const k of Object.keys(basePool)) {
+        if (parsed.pool[k] && typeof parsed.pool[k] === 'object') {
+          mergedPool[k] = { ...basePool[k], ...parsed.pool[k] };
+        }
+      }
+    }
+    return {
+      ...fallback,
+      ...parsed,
+      rotationEnabled: parsed?.rotationEnabled !== false,
+      pool: mergedPool,
+    };
   } catch {
     return fallback;
   }
@@ -139,7 +157,7 @@ export function saveAIConfig(cfg) {
   }
 }
 
-export async function invokeCouncilAI({ config, seat, session, focusNotes, promptText }) {
+export async function invokeCouncilAI({ config, seat, session, focusNotes, promptText, onProviderUsed }) {
   if (!isAIConfigured(config)) {
     throw new Error('No API key configured. Open Settings → AI Bridge to add a free key or choose Local Ollama.');
   }
@@ -151,87 +169,115 @@ export async function invokeCouncilAI({ config, seat, session, focusNotes, promp
   const systemPrompt = `You are the ${seat.title} (${seat.lens}) on the user's debate and analysis board inside their personal second brain. ${seat.summary} Be sharp, concise, original, and intellectually fearless (3-5 crisp sentences, zero fluff or roleplay theatrics).`;
   const userPrompt = `Question / Motion: ${session.question || session.title}\n\nGuiding Lens Prompt: ${promptText}\n\nRelevant Notes from Vault:\n${contextBlock || '(No focus notes attached)'}`;
 
-  if (config.provider === 'gemini') {
-    const model = config.model || 'gemini-2.0-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.75, maxOutputTokens: 500 },
-      }),
-    });
-    if (!res.ok) throw new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 180)}`);
-    const data = await res.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Empty response from Gemini.';
-  }
+  const invokeCandidate = async (cand) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 16000);
+    try {
+      if (cand.provider === 'gemini') {
+        const model = cand.model || 'gemini-3.5-flash-lite';
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cand.apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { temperature: 0.75, maxOutputTokens: 500 },
+          }),
+        });
+        if (!res.ok) {
+          const err = new Error(`Gemini error (${res.status}): ${(await res.text()).slice(0, 180)}`);
+          err.status = res.status;
+          throw err;
+        }
+        const data = await res.json();
+        return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || 'Empty response from Gemini.';
+      }
 
-  const isLocalOllama =
-    config.provider === 'ollama' ||
-    /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(config.endpoint || '');
+      const isLocalOllama =
+        cand.provider === 'ollama' ||
+        /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(cand.endpoint || '');
 
-  if (isLocalOllama) {
-    const base = (config.endpoint || 'http://localhost:11434')
-      .replace(/\/v1\/chat\/completions\/?$/i, '')
-      .replace(/\/api\/chat\/?$/i, '')
-      .replace(/\/+$/, '');
-    const res = await fetch(`${base}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: config.model || 'qwen2.5:3b',
-        stream: false,
-        keep_alive: '30m',
-        options: { temperature: 0.6, num_predict: 450, num_ctx: 3072 },
+      if (isLocalOllama) {
+        const base = (cand.endpoint || 'http://localhost:11434')
+          .replace(/\/v1\/chat\/completions\/?$/i, '')
+          .replace(/\/api\/chat\/?$/i, '')
+          .replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: cand.model || 'qwen2.5:3b',
+            stream: false,
+            keep_alive: '30m',
+            options: { temperature: 0.6, num_predict: 450, num_ctx: 3072 },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        });
+        if (!res.ok) {
+          const err = new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 180)}`);
+          err.status = res.status;
+          throw err;
+        }
+        const data = await res.json();
+        return data?.message?.content?.trim() || 'Empty response from Ollama.';
+      }
+
+      // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, OpenAI, etc.)
+      const endpoint = cand.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
+      const headers = { 'Content-Type': 'application/json' };
+      if (cand.apiKey) headers.Authorization = `Bearer ${cand.apiKey}`;
+      if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
+        headers['HTTP-Referer'] = window.location.origin;
+        headers['X-Title'] = 'The Red Keep';
+      }
+      const payload = {
+        model: cand.model || 'openai/gpt-oss-20b',
+        temperature: 0.7,
+        max_tokens: 550,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-      }),
-    });
-    if (!res.ok) throw new Error(`Ollama error (${res.status}): ${(await res.text()).slice(0, 180)}`);
-    const data = await res.json();
-    return data?.message?.content?.trim() || 'Empty response from Ollama.';
-  }
+      };
+      if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
+        payload.reasoning_effort = 'low';
+        payload.max_tokens = 750;
+      }
 
-  // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, OpenAI, etc.)
-  const endpoint = config.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
-  const headers = { 'Content-Type': 'application/json' };
-  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-  if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
-    headers['HTTP-Referer'] = window.location.origin;
-    headers['X-Title'] = 'The Red Keep';
-  }
-  const payload = {
-    model: config.model || 'openai/gpt-oss-20b',
-    temperature: 0.7,
-    max_tokens: 550,
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ],
+      let res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 400 && payload.reasoning_effort) {
+        delete payload.reasoning_effort;
+        res = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers,
+          body: JSON.stringify(payload),
+        });
+      }
+      if (!res.ok) {
+        const err = new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 180)}`);
+        err.status = res.status;
+        throw err;
+      }
+      const data = await res.json();
+      return data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.';
+    } finally {
+      clearTimeout(timer);
+    }
   };
-  if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
-    payload.reasoning_effort = 'low';
-    payload.max_tokens = 750;
-  }
 
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (res.status === 400 && payload.reasoning_effort) {
-    delete payload.reasoning_effort;
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-  }
-  if (!res.ok) throw new Error(`AI API error (${res.status}): ${(await res.text()).slice(0, 180)}`);
-  const data = await res.json();
-  return data?.choices?.[0]?.message?.content?.trim() || 'Empty response from model.';
+  const { value, candidate } = await callWithRotation(config, invokeCandidate);
+  onProviderUsed?.(candidate);
+  return value;
 }

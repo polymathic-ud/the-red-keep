@@ -22,7 +22,15 @@ import { formatRelativeTime } from '../db/schema';
 import { downloadVaultJSON, downloadVaultMarkdownZip } from '../db/vaultIO';
 import { ACCEPTED_FILE_EXTENSIONS } from '../engine/documentImporter';
 import { loadAIConfig, saveAIConfig } from '../engine/councilEngine';
-import { AI_PRESETS, testAIConnection } from '../engine/llmRouter';
+import {
+  AI_PRESETS,
+  ROTATION_SLOTS,
+  clearAllCooldowns,
+  defaultRotationPool,
+  getRotationStatus,
+  testAIConnection,
+  testAllProviders,
+} from '../engine/llmRouter';
 import { sanitizeTag } from '../engine/wikilinkParser';
 import { useVault } from '../state/VaultContext';
 
@@ -93,6 +101,9 @@ export function SettingsModal() {
   const [aiCfg, setAiCfg] = useState(() => loadAIConfig());
   const [aiTestBusy, setAiTestBusy] = useState(false);
   const [aiTestResult, setAiTestResult] = useState(null);
+  const [poolTestBusy, setPoolTestBusy] = useState(false);
+  const [poolTestResults, setPoolTestResults] = useState([]);
+  const [cooldownTick, setCooldownTick] = useState(0);
   const [importBusy, setImportBusy] = useState(false);
   const [importStatus, setImportStatus] = useState('');
   const [importErrors, setImportErrors] = useState([]);
@@ -1372,7 +1383,7 @@ export function SettingsModal() {
                   type="text"
                   value={aiCfg.model || ''}
                   onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                  placeholder={aiCfg.provider === 'gemini' ? 'gemini-2.0-flash' : aiCfg.provider === 'ollama' ? 'qwen2.5:3b' : 'openai/gpt-oss-20b'}
+                  placeholder={aiCfg.provider === 'gemini' ? 'gemini-3.5-flash-lite' : aiCfg.provider === 'ollama' ? 'qwen2.5:3b' : 'openai/gpt-oss-20b'}
                 />
               </label>
               {aiCfg.provider !== 'ollama' && (
@@ -1386,6 +1397,178 @@ export function SettingsModal() {
                   />
                 </label>
               )}
+
+              {/* Automatic Free-Tier Fallback Rotation Pool */}
+              <div
+                style={{
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '10px 12px',
+                  background: 'rgba(255,255,255,0.02)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                  marginTop: 2,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 500, color: 'var(--bronze-light)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={aiCfg.rotationEnabled !== false}
+                      onChange={(e) => setAiCfg({ ...aiCfg, rotationEnabled: e.target.checked })}
+                      style={{ width: 15, height: 15, accentColor: 'var(--bronze)' }}
+                    />
+                    Auto-Rotate Backup Keys &amp; Models
+                  </label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="rk-btn"
+                      style={{ fontSize: 10.5, padding: '3px 8px' }}
+                      onClick={() => {
+                        clearAllCooldowns();
+                        setCooldownTick((t) => t + 1);
+                        setPoolTestResults([]);
+                        showToast('Cleared all provider cooldowns');
+                      }}
+                    >
+                      Reset Cooldowns
+                    </button>
+                    <button
+                      type="button"
+                      className="rk-btn"
+                      style={{ fontSize: 10.5, padding: '3px 8px' }}
+                      disabled={poolTestBusy}
+                      onClick={async () => {
+                        setPoolTestBusy(true);
+                        setPoolTestResults([]);
+                        try {
+                          const results = await testAllProviders(aiCfg);
+                          setPoolTestResults(results);
+                          setCooldownTick((t) => t + 1);
+                        } finally {
+                          setPoolTestBusy(false);
+                        }
+                      }}
+                    >
+                      {poolTestBusy ? <Loader2 size={11} className="spin" /> : <Sparkles size={11} />}
+                      Test Pool
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.45 }}>
+                  If a free key hits HTTP <strong>429</strong> (rate limit), <strong>402/404</strong>, or times out, The Red Keep cools it down automatically and jumps straight to the next ready provider — ending safely on offline Local Engine v2.
+                </div>
+
+                {aiCfg.rotationEnabled !== false && (() => {
+                  const pool = aiCfg.pool || defaultRotationPool();
+                  const statusList = cooldownTick >= 0 ? getRotationStatus(aiCfg) : [];
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                      {ROTATION_SLOTS.map((slot) => {
+                        const entry = pool[slot.id] || { enabled: false, apiKey: '', model: slot.defaultModel, endpoint: slot.endpoint };
+                        const slotStatuses = statusList.filter((s) => s.slotId === slot.id);
+                        const hasKey = slotStatuses.length > 0;
+                        const allCooling = slotStatuses.length > 0 && slotStatuses.every((s) => s.coolingDown);
+                        const testHits = poolTestResults.filter((r) => r.slotId === slot.id);
+
+                        const updateSlot = (patch) => {
+                          setAiCfg((prev) => ({
+                            ...prev,
+                            pool: {
+                              ...(prev.pool || defaultRotationPool()),
+                              [slot.id]: {
+                                ...(prev.pool?.[slot.id] || entry),
+                                ...patch,
+                              },
+                            },
+                          }));
+                        };
+
+                        return (
+                          <div
+                            key={slot.id}
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'minmax(125px, 1.05fr) minmax(130px, 1fr) minmax(130px, 1.15fr)',
+                              gap: 6,
+                              alignItems: 'center',
+                              padding: '6px 8px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--border-hairline)',
+                              background: 'rgba(10,8,7,0.35)',
+                            }}
+                          >
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-primary)', cursor: 'pointer', minWidth: 0 }}>
+                              <input
+                                type="checkbox"
+                                checked={entry.enabled !== false}
+                                onChange={(e) => updateSlot({ enabled: e.target.checked })}
+                                style={{ width: 13.5, height: 13.5, accentColor: 'var(--bronze)', flexShrink: 0 }}
+                              />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slot.label}</span>
+                              <span
+                                style={{
+                                  fontSize: 9,
+                                  fontFamily: 'var(--font-mono)',
+                                  padding: '1px 4px',
+                                  borderRadius: 3,
+                                  color: !hasKey ? 'var(--text-faint)' : allCooling ? '#e69b94' : 'var(--sage)',
+                                  border: `1px solid ${!hasKey ? 'var(--border-hairline)' : allCooling ? 'rgba(223,128,120,0.4)' : 'rgba(110,154,130,0.4)'}`,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {!hasKey ? 'OFF' : allCooling ? `WAIT ${slotStatuses[0]?.remainingText}` : 'ON'}
+                              </span>
+                            </label>
+
+                            <input
+                              type="text"
+                              value={entry.model || slot.defaultModel}
+                              onChange={(e) => updateSlot({ model: e.target.value })}
+                              placeholder={slot.defaultModel}
+                              aria-label={`${slot.label} model`}
+                              style={{ fontSize: 11, padding: '4px 6px' }}
+                            />
+
+                            {slot.provider === 'ollama' ? (
+                              <input
+                                type="text"
+                                value={entry.endpoint || slot.endpoint}
+                                onChange={(e) => updateSlot({ endpoint: e.target.value })}
+                                placeholder="http://localhost:11434/…"
+                                aria-label="Local Ollama endpoint"
+                                style={{ fontSize: 11, padding: '4px 6px' }}
+                              />
+                            ) : (
+                              <input
+                                type="password"
+                                value={entry.apiKey || ''}
+                                onChange={(e) => updateSlot({ apiKey: e.target.value })}
+                                placeholder={`Backup key (${slot.keyHint})`}
+                                aria-label={`${slot.label} backup API key`}
+                                style={{ fontSize: 11, padding: '4px 6px' }}
+                              />
+                            )}
+
+                            {testHits.length > 0 && (
+                              <div style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 10, fontFamily: 'var(--font-mono)' }}>
+                                {testHits.map((r) => (
+                                  <span key={r.id} style={{ color: r.ok ? 'var(--sage)' : '#df8078' }}>
+                                    {r.model}: {r.ok ? `${r.latencyMs}ms` : r.error}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
