@@ -327,7 +327,13 @@ export async function callWithRotation(config, requestFn, opts = {}) {
 }
 
 function extractJsonObject(text) {
-  const raw = String(text || '').trim();
+  let raw = String(text || '').trim();
+  if (!raw) return null;
+  // Strip <think>...</think> blocks emitted by reasoning models (Qwen3 / DeepSeek R1 / etc.)
+  raw = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  // Strip markdown ```json ... ``` fences if present
+  const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && fenceMatch[1]) raw = fenceMatch[1].trim();
   if (!raw) return null;
   try {
     return JSON.parse(raw);
@@ -345,6 +351,25 @@ function extractJsonObject(text) {
   }
 }
 
+function extractChoiceText(msg) {
+  if (!msg) return '';
+  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content;
+  if (Array.isArray(msg.content)) {
+    const joined = msg.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).join('').trim();
+    if (joined) return joined;
+  }
+  // Some reasoning models on OpenRouter place output in reasoning / reasoning_content when content is empty
+  if (typeof msg.reasoning === 'string' && msg.reasoning.includes('{')) return msg.reasoning;
+  if (typeof msg.reasoning_content === 'string' && msg.reasoning_content.includes('{')) return msg.reasoning_content;
+  return '';
+}
+
+function previewText(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return 'empty reply (token budget exhausted?)';
+  return clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+}
+
 function makeHttpError(prefix, status) {
   const err = new Error(`${prefix} HTTP ${status}`);
   err.status = status;
@@ -355,12 +380,13 @@ function makeHttpError(prefix, status) {
  * Fires a minimal, ultra-fast JSON-mode completion request to a single candidate
  * (Groq / Gemini / OpenRouter / Local Ollama / Ollama Cloud).
  */
-async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180, timeoutMs = 8000, numCtx = 1536 }) {
+async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180, timeoutMs = 8000, numCtx = 1536, requireJson = false }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const t0 = performance.now();
 
   try {
+    let rawText = '';
     if (config.provider === 'gemini') {
       const model = config.model || 'gemini-3.5-flash-lite';
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
@@ -380,16 +406,12 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
       });
       if (!res.ok) throw makeHttpError('Gemini', res.status);
       const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      return { parsed: extractJsonObject(text), latencyMs: Math.round(performance.now() - t0) };
-    }
-
-    const isLocalOllama =
+      rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    } else if (
       config.provider === 'ollama' ||
-      /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(config.endpoint || '');
-
-    // Use native Ollama /api/chat when talking to localhost Ollama for keep_alive + num_ctx speed flags!
-    if (isLocalOllama) {
+      /^https?:\/\/(localhost|127\.0\.0\.1):11434/i.test(config.endpoint || '')
+    ) {
+      // Use native Ollama /api/chat when talking to localhost Ollama for keep_alive + num_ctx speed flags!
       const base = (config.endpoint || 'http://localhost:11434').replace(/\/v1\/chat\/completions\/?$/i, '').replace(/\/api\/chat\/?$/i, '').replace(/\/+$/, '');
       const res = await fetch(`${base}/api/chat`, {
         method: 'POST',
@@ -413,58 +435,65 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
       });
       if (!res.ok) throw makeHttpError('Ollama', res.status);
       const data = await res.json();
-      return {
-        parsed: extractJsonObject(data?.message?.content || ''),
-        latencyMs: Math.round(performance.now() - t0),
+      rawText = data?.message?.content || '';
+    } else {
+      // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, custom)
+      const endpoint = config.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
+      const headers = { 'Content-Type': 'application/json' };
+      if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+      if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
+        headers['HTTP-Referer'] = window.location.origin;
+        headers['X-Title'] = 'The Red Keep';
+      }
+      const payload = {
+        model: config.model || 'openai/gpt-oss-20b',
+        temperature: 0,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
       };
-    }
+      if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
+        payload.reasoning_effort = 'low';
+        payload.max_tokens = Math.max(maxTokens, 260);
+      }
+      if (endpoint.includes('openrouter.ai')) {
+        // openrouter/free may route to reasoning models that spend tokens thinking before emitting JSON
+        payload.max_tokens = Math.max(maxTokens, 360);
+      }
 
-    // OpenAI-compatible (Groq, OpenRouter, Ollama Cloud, custom)
-    const endpoint = config.endpoint || 'https://api.groq.com/openai/v1/chat/completions';
-    const headers = { 'Content-Type': 'application/json' };
-    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-    if (endpoint.includes('openrouter.ai') && typeof window !== 'undefined') {
-      headers['HTTP-Referer'] = window.location.origin;
-      headers['X-Title'] = 'The Red Keep';
-    }
-    const payload = {
-      model: config.model || 'openai/gpt-oss-20b',
-      temperature: 0,
-      max_tokens: maxTokens,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    };
-    if (endpoint.includes('api.groq.com') && /gpt-oss/i.test(payload.model)) {
-      payload.reasoning_effort = 'low';
-      payload.max_tokens = Math.max(maxTokens, 260);
-    }
-
-    let res = await fetch(endpoint, {
-      method: 'POST',
-      signal: controller.signal,
-      headers,
-      body: JSON.stringify(payload),
-    });
-
-    // Some OpenRouter :free models or reasoning endpoints reject response_format / reasoning_effort — retry cleanly
-    if (res.status === 400) {
-      delete payload.response_format;
-      delete payload.reasoning_effort;
-      res = await fetch(endpoint, {
+      let res = await fetch(endpoint, {
         method: 'POST',
         signal: controller.signal,
         headers,
         body: JSON.stringify(payload),
       });
+
+      // Some OpenRouter :free models or reasoning endpoints reject response_format / reasoning_effort — retry cleanly
+      if (res.status === 400) {
+        delete payload.response_format;
+        delete payload.reasoning_effort;
+        res = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers,
+          body: JSON.stringify(payload),
+        });
+      }
+
+      if (!res.ok) throw makeHttpError('AI API', res.status);
+      const data = await res.json();
+      rawText = extractChoiceText(data?.choices?.[0]?.message);
     }
 
-    if (!res.ok) throw makeHttpError('AI API', res.status);
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content || '';
-    return { parsed: extractJsonObject(text), latencyMs: Math.round(performance.now() - t0) };
+    const parsed = extractJsonObject(rawText);
+    const latencyMs = Math.round(performance.now() - t0);
+    if (requireJson && (!parsed || typeof parsed !== 'object')) {
+      throw new Error(`Invalid JSON: ${previewText(rawText)}`);
+    }
+    return { parsed, latencyMs, rawPreview: parsed ? '' : previewText(rawText) };
   } finally {
     clearTimeout(timer);
   }
@@ -563,6 +592,7 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
         userPrompt,
         maxTokens: 200,
         timeoutMs: 8500,
+        requireJson: true,
       })
     );
     const result = normalizeLLMClassification(parsed, domains, latencyMs, candidate);
@@ -674,6 +704,7 @@ export async function classifyBatchWithLLM(
           maxTokens,
           timeoutMs: 16000,
           numCtx,
+          requireJson: true,
         })
       );
 
@@ -723,6 +754,7 @@ export async function generateSectorProfileWithLLM(title, sampleContext = '', co
         userPrompt,
         maxTokens: 160,
         timeoutMs: 7000,
+        requireJson: true,
       })
     );
     if (!parsed || typeof parsed !== 'object') return null;
@@ -749,19 +781,23 @@ export async function testAIConnection(config) {
     return { ok: false, latencyMs: 0, error: 'Add an API key first (or choose Local Ollama).' };
   }
   try {
-    const { parsed, latencyMs } = await callFastJSON({
+    const { parsed, latencyMs, rawPreview } = await callFastJSON({
       config,
       systemPrompt: 'Return ONLY {"ok":true}',
       userPrompt: 'ping',
-      maxTokens: 120,
-      timeoutMs: 8000,
+      maxTokens: 160,
+      timeoutMs: 10000,
     });
-    return { ok: Boolean(parsed), latencyMs, error: parsed ? '' : 'Invalid JSON reply' };
+    return {
+      ok: Boolean(parsed),
+      latencyMs,
+      error: parsed ? '' : `Invalid JSON (${rawPreview || 'no output'})`,
+    };
   } catch (err) {
     return {
       ok: false,
       latencyMs: 0,
-      error: err?.name === 'AbortError' ? 'Timed out (8s)' : (err?.message || 'Connection failed'),
+      error: err?.name === 'AbortError' ? 'Timed out (10s)' : (err?.message || 'Connection failed'),
     };
   }
 }
@@ -775,18 +811,26 @@ export async function testAllProviders(config) {
   return Promise.all(
     candidates.map(async (c) => {
       try {
-        const { parsed, latencyMs } = await callFastJSON({
+        const { parsed, latencyMs, rawPreview } = await callFastJSON({
           config: c,
           systemPrompt: 'Return ONLY {"ok":true}',
           userPrompt: 'ping',
-          maxTokens: 120,
-          timeoutMs: 8000,
+          maxTokens: 160,
+          timeoutMs: 10000,
         });
         if (parsed) {
           clearCooldown(c.id);
           return { id: c.id, slotId: c.slotId, label: c.label, model: c.model, ok: true, latencyMs, error: '' };
         }
-        return { id: c.id, slotId: c.slotId, label: c.label, model: c.model, ok: false, latencyMs, error: 'Invalid JSON' };
+        return {
+          id: c.id,
+          slotId: c.slotId,
+          label: c.label,
+          model: c.model,
+          ok: false,
+          latencyMs,
+          error: `Invalid JSON (${rawPreview || 'no output'})`,
+        };
       } catch (err) {
         const status = parseStatusCode(err);
         setCooldown(c.id, status, err?.message || 'error');
@@ -797,7 +841,7 @@ export async function testAllProviders(config) {
           model: c.model,
           ok: false,
           latencyMs: 0,
-          error: err?.name === 'AbortError' ? 'Timed out (8s)' : (err?.message || 'Failed'),
+          error: err?.name === 'AbortError' ? 'Timed out (10s)' : (err?.message || 'Failed'),
         };
       }
     })
