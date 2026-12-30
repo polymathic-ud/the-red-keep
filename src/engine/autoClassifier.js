@@ -64,9 +64,24 @@ const JUNK_NEW_TAG_WORDS = new Set([
  */
 const DISCIPLINE_PROFILES = [
   {
+    id: 'legal_scholarship',
+    match: /\b(law\s*journal\w*|law\s*review\w*|legal\s*scholarship|academic\s*law|journal\w*|periodical\w*|law\s*article\w*|commentar\w*|scholar\w*|doctrinal\s*essay\w*|working\s*paper\w*)\b/i,
+    subtitle: 'Journal Articles, Reviews & Commentary',
+    description: 'Academic law review articles, peer-reviewed law journals, SSRN working papers, case comments, symposium essays, and doctrinal commentary.',
+    keywords: [
+      'law review', 'law journal', 'journal of', 'abstract', 'keywords', 'issn', 'doi', 'ssrn',
+      'heinonline', 'jstor', 'peer reviewed', 'symposium', 'case comment', 'book review',
+      'commentary', 'scholarship', 'working paper', 'faculty of law', 'school of law',
+      'professor of law', 'university press', 'footnotes', 'bibliography', 'electronic copy',
+      'volume', 'issue', 'editorial', 'critique', 'literature review', 'thesis',
+    ],
+    genreRx: /\b(law review|law journal|journal of|l\.?\s?rev\.?|l\.?\s?j\.?|ssrn|heinonline|jstor|issn|doi:|10\.\d{4}\/|peer[- ]reviewed|symposium|case comment|book review|electronic copy available|all rights reserved|vol\.?\s*\d+\s*[,;]?\s*(?:no\.?|issue)\s*\d+)\b/gi,
+  },
+  {
+    id: 'primary_law',
     match: /\b(law|legal|precedent|statut\w*|treaty|treaties|jurisprud\w*|constitution\w*|moot|court|case\s*law|international\s*law|criminal|tort|contract)\b/i,
     subtitle: 'Cases, Statutes & Doctrine',
-    description: 'Case law, ratios, constitutional doctrine, statutes, treaties, citations, and legal interpretation.',
+    description: 'Primary legal authorities: case law, judgments, ratios, constitutional doctrine, statutes, treaties, and binding citations.',
     keywords: [
       'jurisdiction', 'precedent', 'statute', 'constitution', 'constitutional', 'treaty', 'convention',
       'charter', 'ratio decidendi', 'obiter', 'holding', 'judicial review', 'basic structure',
@@ -473,6 +488,96 @@ function buildCorpusContext(domains, notes) {
   return { docFreq, totalDocs, noteFeats, noteVecs, sectorMeta };
 }
 
+const JOURNAL_SECTOR_RX = /\b(law\s*journal\w*|law\s*review\w*|legal\s*scholarship|journal\w*|scholarship|commentar\w*|periodical\w*|academic|article\w*|essay\w*|working\s*paper\w*|research|secondary)\b/i;
+const PRIMARY_LAW_SECTOR_RX = /\b(precedent|case\s*law|judgment\w*|statut\w*|treaty|treaties|primary\s*law|law\s*&\s*precedent)\b/i;
+const JOURNAL_AREA_RX = /\b(journal\w*|review\w*|article\w*|scholarship|commentar\w*|essay\w*|paper\w*|secondary|academic|doctrine)\b/i;
+const CASE_AREA_RX = /\b(case\s*law|cases|precedent\w*|judgment\w*|decision\w*|holding\w*)\b/i;
+const STATUTE_AREA_RX = /\b(statut\w*|legislation|acts|treaty|treaties|charter\w*|convention\w*|code\w*|regulation\w*)\b/i;
+
+/**
+ * Classifies a legal document as secondary scholarship ('journal'),
+ * primary court decision ('case'), legislation/treaty ('statute'), or 'other'.
+ * Prevents law journal articles (which heavily cite cases & statutes) from being
+ * routed into primary precedent/case-law Sectors or sub-Areas.
+ */
+export function detectLegalDocKind(lowerFull = '', lowerTitle = '') {
+  const full = String(lowerFull || '');
+  const title = String(lowerTitle || '');
+
+  const journalTitleStrong = [
+    /\blaw\s+review\b/i,
+    /\blaw\s+journal\b/i,
+    /\bjournal\s+of\b/i,
+    /\bl\.?\s*rev\.?\b/i,
+    /\bl\.?\s*j\.?\b/i,
+    /\bcase\s+comment\b/i,
+    /\bbook\s+review\b/i,
+    /\bsymposium\b/i,
+    /\bworking\s+paper\b/i,
+    /\bliterature\s+review\b/i,
+    /\bcommentary\b/i,
+    /\beditorial\b/i,
+  ];
+  const journalStrongRx = /\b(law\s+review|law\s+journal|journal\s+of|l\.?\s*rev\.?|l\.?\s*j\.?|ssrn|heinonline|jstor|issn\s*[:#]?\s*\d{4}|doi\s*:|10\.\d{4}\/|electronic\s+copy\s+available|peer[- ]reviewed|symposium|case\s+comment|book\s+review|working\s+paper|professor\s+of\s+law|faculty\s+of\s+law|school\s+of\s+law|university\s+press|all\s+rights\s+reserved|vol\.?\s*\d+\s*[,;:]?\s*(?:no\.?|issue)\s*\d+)\b/gi;
+  const journalWeakRx = /(?:^|[\n\r.:])\s*(?:abstract|keywords?|author(?:'s)?\s+note|bibliography|acknowledg?ments|introduction)\s*(?:[:\n\r—–-]|$)|\b(footnotes?|literature\s+review|scholarship|doctrinal\s+essay|working\s+draft|unpublished\s+manuscript)\b/gi;
+
+  const caseTitleRx = /\b(v\.|vs\.|versus)\b|\bin\s+re\b|\bex\s+parte\b/i;
+  const caseStrongRx = /\b(in\s+the\s+(?:supreme|high|district|appellate|federal|constitutional)\s+court|coram\b|before\s+the\s+hon'?ble|per\s+curiam|delivering\s+the\s+judgment|judgment\s+reserved|date\s+of\s+(?:judgment|decision)|decided\s+on|neutral\s+citation|writ\s+petition|appeal\s+(?:dismissed|allowed)|dissenting\s+opinion|concurring\s+opinion|prayer\s+for\s+relief|order\s+and\s+judgment)\b/gi;
+  const casePartyRx = /\b(petitioner|appellant|plaintiff|respondent|defendant|held\s+that|ratio\s+decidendi)\b/gi;
+
+  const statuteTitleRx = /\b(act,?\s*\d{4}|act\s+of\s+\d{4}|constitution\s+of|treaty\s+(?:on|of|between)|convention\s+on|charter\s+of|code\s+of|bill,?\s*\d{4}|ordinance,?\s*\d{4}|regulations?,?\s*\d{4}|rules,?\s*\d{4})\b/i;
+  const statuteStrongRx = /\b(be\s+it\s+enacted|enacted\s+by\s+parliament|short\s+title\s+and\s+commencement|in\s+exercise\s+of\s+the\s+powers\s+conferred|whereas\s+the\s+states\s+parties|the\s+states\s+parties\s+to\s+this|done\s+at\s+\w+,?\s+this)\b/gi;
+  const statuteClauseRx = /\b(?:section|article)\s+\d+[a-z]?\s*[.—–-]/gi;
+
+  const uniqCount = (rx, text) => {
+    rx.lastIndex = 0;
+    const hits = text.match(rx) || [];
+    return new Set(hits.map((h) => h.toLowerCase().replace(/\s+/g, ' ').trim())).size;
+  };
+
+  let journalTitleHits = 0;
+  for (const rx of journalTitleStrong) {
+    if (rx.test(title)) journalTitleHits += 1;
+  }
+  const journalStrong = uniqCount(journalStrongRx, full);
+  const journalWeak = uniqCount(journalWeakRx, full);
+  const journalHits = journalTitleHits * 2 + journalStrong * 1.5 + Math.min(2, journalWeak * 0.6);
+
+  const caseTitleHit = caseTitleRx.test(title) && journalTitleHits === 0 ? 1 : 0;
+  const caseStrong = uniqCount(caseStrongRx, full);
+  const caseParty = uniqCount(casePartyRx, full);
+  const caseHits = caseTitleHit * 2.2 + caseStrong * 1.6 + Math.min(2, caseParty * 0.5);
+
+  const statuteTitleHit = statuteTitleRx.test(title) && journalTitleHits === 0 ? 1 : 0;
+  const statuteStrong = uniqCount(statuteStrongRx, full);
+  const statuteClauses = Math.min(4, uniqCount(statuteClauseRx, full));
+  const statuteHits = statuteTitleHit * 2.2 + statuteStrong * 1.8 + (statuteClauses >= 3 ? 1.5 : 0);
+
+  let kind = 'other';
+  // Secondary scholarship wins whenever explicit publication/journal metadata is present,
+  // even if the article heavily cites cases and statutes.
+  if (journalTitleHits >= 1 || journalStrong >= 2 || (journalStrong >= 1 && journalWeak >= 1)) {
+    if (caseStrong >= 3 && journalTitleHits === 0 && journalStrong === 1) {
+      kind = 'case';
+    } else {
+      kind = 'journal';
+    }
+  } else if (caseHits >= 2.0 && caseHits >= statuteHits) {
+    kind = 'case';
+  } else if (statuteHits >= 2.2) {
+    kind = 'statute';
+  } else if (journalHits >= 1.5 && caseStrong === 0 && statuteStrong === 0) {
+    kind = 'journal';
+  }
+
+  return {
+    kind,
+    journalHits: Number(journalHits.toFixed(2)),
+    caseHits: Number(caseHits.toFixed(2)),
+    statuteHits: Number(statuteHits.toFixed(2)),
+  };
+}
+
 function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vaultIndex = null) {
   const neighborCounts = new Map();
   if (docId && vaultIndex?.undirMap) {
@@ -484,6 +589,11 @@ function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vau
       }
     }
   }
+
+  const docKind = detectLegalDocKind(docFeat.lowerFull, docFeat.lowerTitle);
+  const hasJournalSector = domains.some((d) =>
+    JOURNAL_SECTOR_RX.test(`${d.name || ''} ${d.subtitle || ''} ${d.description || ''}`)
+  );
 
   // Precompute top-12 nearest individual notes (k-NN voting — immune to poisoned centroids!)
   const knnHits = [];
@@ -510,6 +620,10 @@ function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vau
   const ranked = domains.map((dom) => {
     const meta = ctx.sectorMeta.get(dom.id);
     const reasons = [];
+    const domLabel = `${dom.name || ''} ${dom.subtitle || ''} ${dom.description || ''}`;
+    const isJournalSector = JOURNAL_SECTOR_RX.test(domLabel);
+    const isPrimaryLawSector = PRIMARY_LAW_SECTOR_RX.test(domLabel) && !isJournalSector;
+    const hasJournalArea = (dom.areas || []).some((a) => JOURNAL_AREA_RX.test(a));
 
     // 1. Sector metadata + curated discipline/custom keyword cosine (strong cold-start!)
     const metaCos = cosineMap(docVec.vec, docVec.norm, meta.metaVec.vec, meta.metaVec.norm);
@@ -569,7 +683,26 @@ function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vau
       }
     }
 
-    const total = Math.max(0, Math.min(1, metaCos * 0.55 + kwScore + genreScore + knnVote + graphScore + fbScore + titleBoost));
+    // 7. Primary-vs-secondary legal document routing adjustment
+    let docKindAdj = 0;
+    if (docKind.kind === 'journal') {
+      if (isJournalSector) {
+        docKindAdj = 0.28;
+        reasons.unshift('Pattern: law journal / article');
+      } else if (isPrimaryLawSector) {
+        if (hasJournalSector) docKindAdj = -0.24;
+        else if (!hasJournalArea) docKindAdj = -0.16;
+      }
+    } else if (docKind.kind === 'case' || docKind.kind === 'statute') {
+      if (isPrimaryLawSector) {
+        docKindAdj = 0.16;
+        reasons.unshift(`Pattern: primary ${docKind.kind}`);
+      } else if (isJournalSector) {
+        docKindAdj = -0.2;
+      }
+    }
+
+    const total = Math.max(0, Math.min(1, metaCos * 0.55 + kwScore + genreScore + knnVote + graphScore + fbScore + titleBoost + docKindAdj));
 
     // Best matching sub-Area inside this Sector
     let bestArea = '';
@@ -582,6 +715,18 @@ function scoreDocAgainstSectors(docFeat, docVec, docId, domains, notes, ctx, vau
       aScore += cosineMap(docVec.vec, docVec.norm, aVec.vec, aVec.norm) * 0.4;
       const knnArea = knnByArea.get(`${dom.id}::${areaName}`) || 0;
       aScore += (knnArea / knnSum) * 0.35;
+
+      if (docKind.kind === 'journal') {
+        if (JOURNAL_AREA_RX.test(areaName)) aScore += 0.45;
+        else if (CASE_AREA_RX.test(areaName) || STATUTE_AREA_RX.test(areaName)) aScore -= 0.25;
+      } else if (docKind.kind === 'case') {
+        if (CASE_AREA_RX.test(areaName)) aScore += 0.35;
+        else if (JOURNAL_AREA_RX.test(areaName)) aScore -= 0.25;
+      } else if (docKind.kind === 'statute') {
+        if (STATUTE_AREA_RX.test(areaName)) aScore += 0.35;
+        else if (JOURNAL_AREA_RX.test(areaName)) aScore -= 0.25;
+      }
+
       if (aScore > bestAreaScore) {
         bestAreaScore = aScore;
         bestArea = areaName;

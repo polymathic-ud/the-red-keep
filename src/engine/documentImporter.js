@@ -317,9 +317,45 @@ async function extractHtml(file) {
 }
 
 /**
+ * Computes a fast SHA-256 hex content hash for a File (with FNV-1a fallback).
+ */
+export async function computeFileHash(file) {
+  try {
+    const buffer = await file.arrayBuffer();
+    if (typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+      const digest = await crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+    // Lightweight fallback hash for non-HTTPS contexts without WebCrypto
+    const bytes = new Uint8Array(buffer);
+    let h = 2166136261;
+    const step = Math.max(1, Math.floor(bytes.length / 4096));
+    for (let i = 0; i < bytes.length; i += step) {
+      h ^= bytes[i];
+      h = Math.imul(h, 16777619);
+    }
+    return `fnv_${bytes.length}_${(h >>> 0).toString(16)}`;
+  } catch {
+    return '';
+  }
+}
+
+function normFilename(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+function sourceFilenameFromNote(source) {
+  const s = String(source || '');
+  const m = s.match(/^(?:PDF|DOCX|Table|HTML|Image|Audio Recording|Attachment|Imported from)\s*:?\s*(.+)$/i);
+  return m ? normFilename(m[1]) : '';
+}
+
+/**
  * Builds an IndexedDB attachment record storing the original File Blob directly.
  */
-export function buildAttachmentRecord(noteId, file) {
+export function buildAttachmentRecord(noteId, file, contentHash = '') {
   return {
     id: createId('att'),
     noteId,
@@ -327,6 +363,7 @@ export function buildAttachmentRecord(noteId, file) {
     kind: classifyFile(file),
     mimeType: file.type || 'application/octet-stream',
     size: file.size,
+    contentHash: contentHash || '',
     createdAt: Date.now(),
     data: file, // IndexedDB stores Blob/File natively & efficiently
   };
@@ -334,19 +371,60 @@ export function buildAttachmentRecord(noteId, file) {
 
 /**
  * Ingests any mix of PDFs, DOCX, Markdown, TXT, CSV, HTML, Images, Audio, or generic files.
- * Returns { notes: Note[], attachments: AttachmentRecord[], errors: string[] }.
+ * Automatically skips exact duplicates (by SHA-256 hash, legacy filename+size, or exact
+ * Markdown title+prefix) against existing vault records AND within the same upload batch.
+ * Returns { notes: Note[], attachments: AttachmentRecord[], errors: string[], skipped: string[] }.
  */
-export async function ingestFiles(fileList, domains, defaultDomainId, onProgress) {
+export async function ingestFiles(fileList, domains, defaultDomainId, onProgress, opts = {}) {
   const files = Array.from(fileList || []);
   const createdNotes = [];
   const createdAttachments = [];
   const errors = [];
+  const skipped = [];
   const domainId = defaultDomainId || domains[0]?.id || 'strategy';
+
+  const existingNotes = Array.isArray(opts.existingNotes) ? opts.existingNotes : [];
+  const existingAtts = Array.isArray(opts.existingAttachmentMeta) ? opts.existingAttachmentMeta : [];
+
+  // Pre-index existing fingerprints for O(1) duplicate detection
+  const knownHashes = new Set();
+  const knownFileKeys = new Set(); // `${normFilename}|${size}`
+  const knownMdKeys = new Set();   // `${normTitle}|${prefixHash}`
+  const knownSourceNames = new Set();
+
+  for (const n of existingNotes) {
+    if (!n) continue;
+    if (n.contentHash) knownHashes.add(n.contentHash);
+    const srcName = sourceFilenameFromNote(n.source);
+    if (srcName) knownSourceNames.add(srcName);
+    const titleKey = String(n.title || '').trim().toLowerCase();
+    const contentPrefix = String(n.content || '').replace(/\s+/g, ' ').trim().slice(0, 220).toLowerCase();
+    if (titleKey && contentPrefix.length >= 20) knownMdKeys.add(`${titleKey}|${contentPrefix}`);
+  }
+  for (const a of existingAtts) {
+    if (!a) continue;
+    if (a.contentHash) knownHashes.add(a.contentHash);
+    if (a.name && typeof a.size === 'number') {
+      knownFileKeys.add(`${normFilename(a.name)}|${a.size}`);
+    }
+  }
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     if (file.size > MAX_ATTACHMENT_BYTES) {
       errors.push(`${file.name}: exceeds 40 MB limit (${formatFileSize(file.size)})`);
+      continue;
+    }
+
+    // Fast duplicate check BEFORE expensive PDF/DOCX extraction
+    const fileKey = `${normFilename(file.name)}|${file.size}`;
+    const contentHash = await computeFileHash(file);
+    if (
+      (contentHash && knownHashes.has(contentHash)) ||
+      knownFileKeys.has(fileKey)
+    ) {
+      skipped.push(file.name);
+      onProgress?.(`Skipped duplicate ${file.name} (${i + 1}/${files.length})`);
       continue;
     }
 
@@ -356,7 +434,23 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
     try {
       if (kind === 'markdown') {
         const parsed = await parseMarkdownFiles([file], domains, domainId);
-        createdNotes.push(...parsed);
+        for (const pn of parsed) {
+          const titleKey = String(pn.title || '').trim().toLowerCase();
+          const contentPrefix = String(pn.content || '').replace(/\s+/g, ' ').trim().slice(0, 220).toLowerCase();
+          const mdKey = titleKey && contentPrefix.length >= 20 ? `${titleKey}|${contentPrefix}` : '';
+          if (
+            (mdKey && knownMdKeys.has(mdKey)) ||
+            (knownSourceNames.has(normFilename(file.name)) && !contentHash)
+          ) {
+            skipped.push(file.name);
+            continue;
+          }
+          pn.contentHash = contentHash;
+          createdNotes.push(pn);
+          if (contentHash) knownHashes.add(contentHash);
+          if (mdKey) knownMdKeys.add(mdKey);
+          knownFileKeys.add(fileKey);
+        }
       } else if (kind === 'pdf') {
         const { title, content, hasText } = await extractPdf(file, onProgress);
         const now = Date.now();
@@ -369,12 +463,15 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
           tags: hasText ? ['pdf', 'source'] : ['pdf', 'scanned'],
           aliases: [],
           source: `PDF: ${file.name}`,
+          contentHash,
           pinned: false,
           createdAt: now,
           updatedAt: now,
           content,
         });
-        createdAttachments.push(buildAttachmentRecord(noteId, file));
+        createdAttachments.push(buildAttachmentRecord(noteId, file, contentHash));
+        if (contentHash) knownHashes.add(contentHash);
+        knownFileKeys.add(fileKey);
       } else if (kind === 'docx') {
         const { title, content } = await extractDocx(file);
         const now = Date.now();
@@ -387,12 +484,15 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
           tags: ['document', 'source'],
           aliases: [],
           source: `DOCX: ${file.name}`,
+          contentHash,
           pinned: false,
           createdAt: now,
           updatedAt: now,
           content,
         });
-        createdAttachments.push(buildAttachmentRecord(noteId, file));
+        createdAttachments.push(buildAttachmentRecord(noteId, file, contentHash));
+        if (contentHash) knownHashes.add(contentHash);
+        knownFileKeys.add(fileKey);
       } else if (kind === 'csv') {
         const { title, content } = await extractCsv(file);
         const now = Date.now();
@@ -405,12 +505,15 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
           tags: ['data', 'table'],
           aliases: [],
           source: `Table: ${file.name}`,
+          contentHash,
           pinned: false,
           createdAt: now,
           updatedAt: now,
           content,
         });
-        createdAttachments.push(buildAttachmentRecord(noteId, file));
+        createdAttachments.push(buildAttachmentRecord(noteId, file, contentHash));
+        if (contentHash) knownHashes.add(contentHash);
+        knownFileKeys.add(fileKey);
       } else if (kind === 'html') {
         const { title, content } = await extractHtml(file);
         const now = Date.now();
@@ -423,12 +526,15 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
           tags: ['web-clip', 'source'],
           aliases: [],
           source: `HTML: ${file.name}`,
+          contentHash,
           pinned: false,
           createdAt: now,
           updatedAt: now,
           content,
         });
-        createdAttachments.push(buildAttachmentRecord(noteId, file));
+        createdAttachments.push(buildAttachmentRecord(noteId, file, contentHash));
+        if (contentHash) knownHashes.add(contentHash);
+        knownFileKeys.add(fileKey);
       } else if (kind === 'image' || kind === 'audio' || kind === 'other') {
         const title = cleanTitleFromFilename(file.name);
         const now = Date.now();
@@ -442,12 +548,15 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
           tags: [kind === 'other' ? 'file' : kind],
           aliases: [],
           source: `${label}: ${file.name}`,
+          contentHash,
           pinned: false,
           createdAt: now,
           updatedAt: now,
           content: `# ${title}\n\n> **${label}:** ${file.name} · ${formatFileSize(file.size)}\n\n*Original file is stored offline in the **Files** tab — open it there to preview, play, or download. Add your key takeaways and \`[[wikilinks]]\` below.*\n`,
         });
-        createdAttachments.push(buildAttachmentRecord(noteId, file));
+        createdAttachments.push(buildAttachmentRecord(noteId, file, contentHash));
+        if (contentHash) knownHashes.add(contentHash);
+        knownFileKeys.add(fileKey);
       }
     } catch (err) {
       console.error(`Failed to ingest ${file.name}:`, err);
@@ -455,5 +564,5 @@ export async function ingestFiles(fileList, domains, defaultDomainId, onProgress
     }
   }
 
-  return { notes: createdNotes, attachments: createdAttachments, errors };
+  return { notes: createdNotes, attachments: createdAttachments, errors, skipped };
 }

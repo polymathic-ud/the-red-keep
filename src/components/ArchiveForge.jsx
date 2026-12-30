@@ -46,6 +46,14 @@ function extractFlashcardAnswer(note) {
 
 function classifyCitation(note) {
   const hay = `${note.title || ''} ${note.source || ''} ${(note.tags || []).join(' ')}`.toLowerCase();
+  const bodySample = String(note.content || '').slice(0, 1800).toLowerCase();
+  const combined = `${hay} ${bodySample}`;
+  // Check secondary legal scholarship / law journals FIRST so journal citations of cases don't misclassify as primary cases!
+  const isJournal =
+    /\b(law review|law journal|journal of|l\.?\s?rev\.?|l\.?\s?j\.?|ssrn|heinonline|jstor|issn|doi:|peer[- ]reviewed|symposium|case comment|book review|legal scholarship|working paper|editorial|commentary|faculty of law|school of law)\b/.test(hay) ||
+    (/\b(abstract|keywords:|issn|doi:|10\.\d{4}\/|ssrn|vol\.?\s*\d+\s*[,;]?\s*(?:no\.?|issue)\s*\d+|all rights reserved|electronic copy available)\b/.test(bodySample) &&
+      /\b(journal|review|article|essay|paper|comment|scholarship|professor|university)\b/.test(combined));
+  if (isJournal) return 'secondary';
   if (/\b(v\.|vs\.|icj|ecthr|scotus|scc|air |all er|u\.s\.|f\.\d+d|f\.supp|wlr|case|irac|holding|ratio|appellant|respondent|prosecutor v)\b/.test(hay)) {
     return 'case';
   }

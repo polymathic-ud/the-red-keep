@@ -570,6 +570,7 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
     '"reason":"<short 6-12 word reason>",' +
     '"newSector":{"name":"","subtitle":"","description":"","keywords":[""]},' +
     '"tags":["max 3 concise lowercase hyphenated topic tags, NEVER generic words like pdf/note/page/section/document/article/2024"]}. ' +
+    'Distinguish PRIMARY legal authorities (court judgments, orders, ratios, statutes, treaties) from SECONDARY scholarship (law review/journal articles, abstracts, SSRN, DOI, commentary); never put law journals into a primary precedent/case-law Sector when a journal/scholarship/research Sector exists. ' +
     'Only set domainId to "NEW" if the topic truly does NOT fit any existing Sector.';
 
   const userPrompt = JSON.stringify({
@@ -668,6 +669,7 @@ export async function classifyBatchWithLLM(
     '"reason":"<short 6-10 word reason>",' +
     '"newSector":{"name":"","subtitle":"","description":"","keywords":[""]},' +
     '"tags":["max 3 concise lowercase hyphenated topic tags, NEVER generic words like pdf/note/page/section/document/article/2024"]}]}. ' +
+    'Distinguish PRIMARY legal authorities (court judgments, holdings, statutes, treaties) from SECONDARY scholarship (law review/journal articles, abstracts, SSRN, DOI, commentary); never put law journals into a primary precedent/case-law Sector when a journal/scholarship/research Sector exists. ' +
     'Return one entry per input note preserving its exact integer index `i`. Only set domainId to "NEW" if a note truly does NOT fit any existing Sector.';
 
   let cacheDirty = false;

@@ -800,7 +800,10 @@ export function VaultProvider({ children }) {
     const autoSort = !targetDomainId || targetDomainId === 'auto';
     const fallbackDomId = (!autoSort && targetDomainId) || domainFilter || domainsRef.current[0]?.id;
     const cleanArea = String(targetArea || '').trim();
-    const result = await ingestFiles(fileList, domainsRef.current, fallbackDomId, onProgress);
+    const result = await ingestFiles(fileList, domainsRef.current, fallbackDomId, onProgress, {
+      existingNotes: notesRef.current,
+      existingAttachmentMeta: attachmentMeta,
+    });
     let autoCount = 0;
     let autoTagCount = 0;
     let autoSortedCount = 0;
@@ -1012,6 +1015,7 @@ export function VaultProvider({ children }) {
     }
     const stageLabels = { whisper: 'Idea', scroll: 'Note', tome: 'Brief', decree: 'Final' };
     const stageSummary = Object.entries(stageCounts).map(([k, v]) => `${v} ${stageLabels[k] || k}`).join(', ');
+    const skippedCount = result.skipped?.length || 0;
     const extras = [
       autoSortedCount ? `auto-sorted ${autoSortedCount}` : '',
       aiRequestsSent ? `${aiRequestsSent} AI call${aiRequestsSent === 1 ? '' : 's'}` : '',
@@ -1019,14 +1023,17 @@ export function VaultProvider({ children }) {
       autoTagCount || newTagCount ? `tagged ${autoTagCount + newTagCount}${newTagCount ? ` (${newTagCount} new)` : ''}` : '',
       autoCount ? `auto-linked ${autoCount}` : '',
       newPrompts.length ? `${newPrompts.length} awaiting sector` : '',
+      skippedCount ? `skipped ${skippedCount} duplicate${skippedCount === 1 ? '' : 's'}` : '',
     ].filter(Boolean).join(' · ');
     if (result.errors.length) {
       showToast(`Imported ${result.notes.length} (${result.errors.length} failed)${extras ? ` · ${extras}` : ''}`, 'warn');
     } else if (result.notes.length) {
       showToast(`Imported ${result.notes.length} note${result.notes.length === 1 ? '' : 's'}${extras ? ` · ${extras}` : ''}`);
+    } else if (skippedCount) {
+      showToast(`Skipped ${skippedCount} duplicate file${skippedCount === 1 ? '' : 's'} already in vault`, 'warn');
     }
     return result;
-  }, [domainFilter, autoWeaveCfg, autoTagCfg, ensureAreaInDomain, setActiveNoteId, showToast]);
+  }, [domainFilter, autoWeaveCfg, autoTagCfg, attachmentMeta, ensureAreaInDomain, setActiveNoteId, showToast]);
 
   const dismissSectorPrompt = useCallback((noteId) => {
     setPendingSectorPrompts((prev) => prev.filter((p) => p.noteId !== noteId));
