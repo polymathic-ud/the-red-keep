@@ -355,7 +355,7 @@ function makeHttpError(prefix, status) {
  * Fires a minimal, ultra-fast JSON-mode completion request to a single candidate
  * (Groq / Gemini / OpenRouter / Local Ollama / Ollama Cloud).
  */
-async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180, timeoutMs = 8000 }) {
+async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180, timeoutMs = 8000, numCtx = 1536 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const t0 = performance.now();
@@ -403,7 +403,7 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
           options: {
             temperature: 0,
             num_predict: maxTokens,
-            num_ctx: 1536,
+            num_ctx: numCtx,
           },
           messages: [
             { role: 'system', content: systemPrompt },
@@ -470,29 +470,67 @@ async function callFastJSON({ config, systemPrompt, userPrompt, maxTokens = 180,
   }
 }
 
-/**
- * Classifies a note into the best Sector (+ optional new Sector profile & clean tags)
- * using the configured fast LLM rotation pool. Returns null cleanly on timeout/error/offline.
- */
-export async function classifyWithLLM(doc, domains, existingTags = [], config, allowNewTags = true) {
-  if (!shouldUseAIForSorting(config) || !domains?.length) return null;
-
-  const sectorList = domains.map((d) => ({
+function buildSectorSummary(domains) {
+  return domains.map((d) => ({
     id: d.id,
     name: d.name,
     focus: d.subtitle || '',
     kw: Array.isArray(d.keywords) ? d.keywords.slice(0, 8) : [],
     areas: Array.isArray(d.areas) ? d.areas.slice(0, 6) : [],
   }));
+}
 
+function classificationCacheKey(doc, sectorList, allowNewTags) {
   const snippet = String(doc.content || '').slice(0, 900);
-  const cacheSig = fnv1a(JSON.stringify({
-    t: doc.title,
+  return fnv1a(JSON.stringify({
+    t: doc.title || '',
     s: doc.source || '',
     c: snippet,
     d: sectorList.map((s) => `${s.id}:${s.name}:${s.kw.join(',')}`),
     ant: allowNewTags,
   }));
+}
+
+function normalizeLLMClassification(parsed, domains, latencyMs, candidate) {
+  if (!parsed || typeof parsed !== 'object') return null;
+  const validIds = new Set(domains.map((d) => d.id));
+  const isNew = parsed.domainId === 'NEW' || (parsed.domainId && !validIds.has(parsed.domainId));
+  return {
+    domainId: isNew ? null : parsed.domainId,
+    needsNewSector: Boolean(isNew),
+    area: typeof parsed.area === 'string' ? parsed.area.trim() : '',
+    confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0.7)),
+    reason: typeof parsed.reason === 'string' ? parsed.reason.trim().slice(0, 120) : '',
+    newSector: parsed.newSector && typeof parsed.newSector === 'object'
+      ? {
+          name: String(parsed.newSector.name || '').trim(),
+          subtitle: String(parsed.newSector.subtitle || '').trim(),
+          description: String(parsed.newSector.description || '').trim(),
+          keywords: Array.isArray(parsed.newSector.keywords)
+            ? parsed.newSector.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean).slice(0, 10)
+            : [],
+        }
+      : null,
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean).slice(0, 3)
+      : [],
+    latencyMs,
+    modelUsed: candidate.model,
+    providerUsed: candidate.label,
+    fromLLM: true,
+  };
+}
+
+/**
+ * Classifies a single note into the best Sector (+ optional new Sector profile & clean tags)
+ * using the configured fast LLM rotation pool. Returns null cleanly on timeout/error/offline.
+ */
+export async function classifyWithLLM(doc, domains, existingTags = [], config, allowNewTags = true) {
+  if (!shouldUseAIForSorting(config) || !domains?.length) return null;
+
+  const sectorList = buildSectorSummary(domains);
+  const snippet = String(doc.content || '').slice(0, 900);
+  const cacheSig = classificationCacheKey(doc, sectorList, allowNewTags);
 
   const cache = readJsonStorage(CACHE_KEY);
   if (cache[cacheSig]) return { ...cache[cacheSig], fromCache: true };
@@ -527,34 +565,8 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
         timeoutMs: 8500,
       })
     );
-    if (!parsed || typeof parsed !== 'object') return null;
-
-    const validIds = new Set(domains.map((d) => d.id));
-    const isNew = parsed.domainId === 'NEW' || (parsed.domainId && !validIds.has(parsed.domainId));
-    const result = {
-      domainId: isNew ? null : parsed.domainId,
-      needsNewSector: isNew,
-      area: typeof parsed.area === 'string' ? parsed.area.trim() : '',
-      confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0.7)),
-      reason: typeof parsed.reason === 'string' ? parsed.reason.trim().slice(0, 120) : '',
-      newSector: parsed.newSector && typeof parsed.newSector === 'object'
-        ? {
-            name: String(parsed.newSector.name || '').trim(),
-            subtitle: String(parsed.newSector.subtitle || '').trim(),
-            description: String(parsed.newSector.description || '').trim(),
-            keywords: Array.isArray(parsed.newSector.keywords)
-              ? parsed.newSector.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean).slice(0, 10)
-              : [],
-          }
-        : null,
-      tags: Array.isArray(parsed.tags)
-        ? parsed.tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean).slice(0, 3)
-        : [],
-      latencyMs,
-      modelUsed: candidate.model,
-      providerUsed: candidate.label,
-      fromLLM: true,
-    };
+    const result = normalizeLLMClassification(parsed, domains, latencyMs, candidate);
+    if (!result) return null;
 
     cache[cacheSig] = result;
     writeCache(cache);
@@ -562,6 +574,132 @@ export async function classifyWithLLM(doc, domains, existingTags = [], config, a
   } catch {
     return null;
   }
+}
+
+export const DEFAULT_CLASSIFY_BATCH_SIZE = 10;
+
+/**
+ * True multi-file batching: classifies up to `batchSize` (default 10) uncached notes
+ * per single LLM API call, reusing per-doc cache entries so re-uploads cost 0 calls.
+ * Returns `{ results: Map<noteId, cls>, requestsSent, cacheHits }`.
+ */
+export async function classifyBatchWithLLM(
+  docs,
+  domains,
+  existingTags = [],
+  config,
+  allowNewTags = true,
+  opts = {}
+) {
+  const results = new Map();
+  let requestsSent = 0;
+  let cacheHits = 0;
+
+  if (!shouldUseAIForSorting(config) || !domains?.length || !Array.isArray(docs) || !docs.length) {
+    return { results, requestsSent, cacheHits };
+  }
+
+  // Single-file fast path keeps full 900-char excerpt & identical behavior
+  if (docs.length === 1) {
+    const doc = docs[0];
+    const single = await classifyWithLLM(doc, domains, existingTags, config, allowNewTags);
+    if (single) {
+      results.set(doc.id, single);
+      if (single.fromCache) cacheHits = 1;
+      else requestsSent = 1;
+    } else {
+      requestsSent = 1;
+    }
+    return { results, requestsSent, cacheHits };
+  }
+
+  const batchSize = Math.max(2, Math.min(20, opts.batchSize || DEFAULT_CLASSIFY_BATCH_SIZE));
+  const sectorList = buildSectorSummary(domains);
+  const cache = readJsonStorage(CACHE_KEY);
+  const uncached = [];
+
+  for (const doc of docs) {
+    const sig = classificationCacheKey(doc, sectorList, allowNewTags);
+    if (cache[sig]) {
+      results.set(doc.id, { ...cache[sig], fromCache: true });
+      cacheHits += 1;
+    } else {
+      uncached.push({ doc, sig });
+    }
+  }
+
+  if (!uncached.length) {
+    return { results, requestsSent, cacheHits };
+  }
+
+  const systemPrompt =
+    'You classify a batch of knowledge-vault notes into the single best Sector each. Respond ONLY with strict JSON. ' +
+    'Schema: {"items":[{"i":0,"domainId":"<existing id or NEW>","area":"<matching area or empty>","confidence":0.0-1.0,' +
+    '"reason":"<short 6-10 word reason>",' +
+    '"newSector":{"name":"","subtitle":"","description":"","keywords":[""]},' +
+    '"tags":["max 3 concise lowercase hyphenated topic tags, NEVER generic words like pdf/note/page/section/document/article/2024"]}]}. ' +
+    'Return one entry per input note preserving its exact integer index `i`. Only set domainId to "NEW" if a note truly does NOT fit any existing Sector.';
+
+  let cacheDirty = false;
+  const totalChunks = Math.ceil(uncached.length / batchSize);
+  const runner = opts.runRequest || ((cand, args) => callFastJSON({ config: cand, ...args }));
+
+  for (let start = 0; start < uncached.length; start += batchSize) {
+    const chunk = uncached.slice(start, start + batchSize);
+    const chunkIdx = Math.floor(start / batchSize) + 1;
+    opts.onProgress?.(`Smart-sorting batch ${chunkIdx}/${totalChunks} (${chunk.length} files in 1 AI call)…`);
+
+    const userPrompt = JSON.stringify({
+      sectors: sectorList,
+      existingTags: existingTags.slice(0, 30),
+      allowNewTags,
+      notes: chunk.map((entry, idx) => ({
+        i: idx,
+        title: entry.doc.title || '',
+        source: entry.doc.source || '',
+        excerpt: String(entry.doc.content || '').slice(0, 450),
+      })),
+    });
+
+    const maxTokens = Math.min(1800, 140 + chunk.length * 145);
+    const numCtx = Math.max(1536, 900 + chunk.length * 320);
+
+    requestsSent += 1;
+    try {
+      const { value: { parsed, latencyMs }, candidate } = await callWithRotation(
+        config,
+        (cand) => runner(cand, {
+          systemPrompt,
+          userPrompt,
+          maxTokens,
+          timeoutMs: 16000,
+          numCtx,
+        })
+      );
+
+      const list = Array.isArray(parsed?.items)
+        ? parsed.items
+        : Array.isArray(parsed?.results)
+          ? parsed.results
+          : [];
+
+      for (const item of list) {
+        const idx = typeof item?.i === 'number' ? item.i : Number(item?.i);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= chunk.length) continue;
+        const normalized = normalizeLLMClassification(item, domains, latencyMs, candidate);
+        if (!normalized) continue;
+        const { doc, sig } = chunk[idx];
+        results.set(doc.id, normalized);
+        cache[sig] = normalized;
+        cacheDirty = true;
+      }
+    } catch {
+      // Leave any failed chunk notes unmapped so Unified Local Engine v2 handles them cleanly
+    }
+  }
+
+  if (cacheDirty) writeCache(cache);
+  return { results, requestsSent, cacheHits };
 }
 
 /**

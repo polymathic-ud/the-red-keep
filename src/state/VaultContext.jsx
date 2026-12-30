@@ -33,7 +33,7 @@ import {
   recordClassifierFeedback,
 } from '../engine/autoClassifier';
 import { loadAIConfig } from '../engine/councilEngine';
-import { classifyWithLLM, generateSectorProfileWithLLM, shouldUseAIForSorting } from '../engine/llmRouter';
+import { classifyBatchWithLLM, generateSectorProfileWithLLM, shouldUseAIForSorting } from '../engine/llmRouter';
 import {
   computeAutoEdgesForNote,
   computeAutoEdgesForVault,
@@ -814,6 +814,7 @@ export function VaultProvider({ children }) {
     const aiCfg = loadAIConfig();
     const useAI = shouldUseAIForSorting(aiCfg);
     let newTagCount = 0;
+    let aiRequestsSent = 0;
 
     if (result.notes.length) {
       // Snapshot existing notes BEFORE adding uploads so existing-tag matching uses ONLY existing tags
@@ -821,34 +822,47 @@ export function VaultProvider({ children }) {
       const workingExistingForSort = [...existingSnapshot];
       const preparedNotes = [];
 
+      // Pass 1: instant local stage + sector classification (<5 ms/file)
+      const localClsById = new Map();
+      const aiQueue = [];
       for (const imported of result.notes) {
-        // 1. Auto-assign meaningful stage (Idea / Note / Brief / Final)
+        if (autoSort) {
+          onProgress?.(`Analyzing «${imported.title}»…`);
+          const cls = classifySectorAndArea(imported, domainsRef.current, workingExistingForSort);
+          localClsById.set(imported.id, cls);
+          if (useAI && (cls.needsNewSector || cls.confidence < 0.72 || autoTagCfg.allowNewTags)) {
+            aiQueue.push(imported);
+          }
+        }
+      }
+
+      // Pass 2: true batching — send up to 10 files per single AI request (with cache reuse + rotation)
+      let llmById = new Map();
+      if (autoSort && useAI && aiQueue.length > 0) {
+        const batchOut = await classifyBatchWithLLM(
+          aiQueue,
+          domainsRef.current,
+          existingTagsFlat,
+          aiCfg,
+          Boolean(autoTagCfg.allowNewTags),
+          { onProgress }
+        );
+        llmById = batchOut.results;
+        aiRequestsSent = batchOut.requestsSent;
+      }
+
+      // Pass 3: finalize sectors, stage, tags, and new-sector prompts
+      for (const imported of result.notes) {
         const stageInfo = classifyStageOnUpload(imported);
         const maturity = stageInfo.stage;
         stageCounts[maturity] = (stageCounts[maturity] || 0) + 1;
 
-        // 2. Auto-sort using Unified Local Engine v2 FIRST (<5 ms)
         let domainId = imported.domainId || fallbackDomId;
         let area = cleanArea || imported.area || '';
-        let cls = null;
-        let llmRes = null;
+        const cls = localClsById.get(imported.id) || null;
+        const llmRes = llmById.get(imported.id) || null;
 
-        if (autoSort) {
-          onProgress?.(`Analyzing «${imported.title}»…`);
-          cls = classifySectorAndArea(imported, domainsRef.current, workingExistingForSort);
-
-          // Upgrade via fast LLM (Groq Free / Gemini Free / OpenRouter :free / Local Ollama) when configured & helpful
-          if (useAI && (cls.needsNewSector || cls.confidence < 0.72 || autoTagCfg.allowNewTags)) {
-            onProgress?.(`Smart-sorting «${imported.title}» via AI…`);
-            llmRes = await classifyWithLLM(
-              imported,
-              domainsRef.current,
-              existingTagsFlat,
-              aiCfg,
-              Boolean(autoTagCfg.allowNewTags)
-            );
-          }
-
+        if (autoSort && cls) {
           if (llmRes && !llmRes.needsNewSector && llmRes.domainId) {
             domainId = llmRes.domainId;
             if (!cleanArea && llmRes.area) area = llmRes.area;
@@ -1000,6 +1014,7 @@ export function VaultProvider({ children }) {
     const stageSummary = Object.entries(stageCounts).map(([k, v]) => `${v} ${stageLabels[k] || k}`).join(', ');
     const extras = [
       autoSortedCount ? `auto-sorted ${autoSortedCount}` : '',
+      aiRequestsSent ? `${aiRequestsSent} AI call${aiRequestsSent === 1 ? '' : 's'}` : '',
       stageSummary ? `staged ${stageSummary}` : '',
       autoTagCount || newTagCount ? `tagged ${autoTagCount + newTagCount}${newTagCount ? ` (${newTagCount} new)` : ''}` : '',
       autoCount ? `auto-linked ${autoCount}` : '',
